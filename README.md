@@ -77,7 +77,7 @@ The Nasua runtime sets this up by itself for containers that run systemd.
 
 ### Desktop
 
-When the machine has a screen at `/dev/fb0`, as a Nasua sandbox does, systemd starts Xorg on it (`fbdev` for the screen, `evdev` for the keyboard at `/dev/input/event0` and the pointer at `event1`) and runs Xfce as the `serverlet` user. Logging out starts a new session. Plain Docker has no screen, so there the image runs like the normal one. Running the desktop on Nasua has not been verified yet.
+When the machine has a screen at `/dev/fb0`, as a Nasua sandbox does, systemd starts Xorg on it (`fbdev` for the screen, `evdev` for the keyboard at `/dev/input/event0` and the pointer at `event1`) and runs Xfce as the `serverlet` user. As on an ordinary desktop, only that user and root can connect to the display. Logging out starts a new session. Plain Docker has no screen, so there the image runs like the normal one. Running the desktop on Nasua has not been verified yet.
 
 ## Build and test
 
@@ -104,7 +104,7 @@ make test    # or make test-server, make test-desktop
 
 Pushes to `main` and `v*` tags also publish to `ghcr.io/futrou/serverlet`, and only when all four builds pass. A push to `main` publishes the version in `.env`; a tag such as `v26.05.0` publishes `26.05.0` instead. A version also moves its `major.minor` tag (`26.04`) and `latest`. A new commit cancels the run of the previous one.
 
-The Build workflow can also be run by hand (**Run workflow** on `main`, or `gh workflow run build.yml -f version=26.04.3`); without a version it takes the one in `.env`, and a released version is refused.
+To release by hand, run the **Release** workflow on `main` (**Run workflow**, or `gh workflow run release.yml -f version=26.04.3`); without a version it takes the next patch after the latest release, or the one in `.env` when that is higher. A released version is refused. A push to `main` picks its version the same way.
 
 After publishing from `main`, CI releases that version: it tags the built commit `v<version>`, creates a GitHub release, bumps the patch number in `.env` with a commit on `main`, and starts the GitLab mirror. Pull `main` before your next push.
 

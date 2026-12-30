@@ -1,0 +1,26 @@
+name: Release
+
+# Releases by hand: builds, tests and publishes the images of main, then tags and releases the version.
+# The steps are those of build.yml, which also releases after every push to main.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g. 26.04.3). Empty: the next one after the latest release'
+        required: false
+        default: ''
+
+# What build.yml's jobs ask for; each of them takes only its part
+permissions:
+  contents: write
+  packages: write
+  actions: write
+
+jobs:
+  release:
+    name: Release
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ inputs.version }}
+    secrets: inherit
