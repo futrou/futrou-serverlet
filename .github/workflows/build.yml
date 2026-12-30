@@ -1,7 +1,9 @@
 name: Build
 
-# Every push and pull request builds and tests each image on its native architecture.
-# Pushes to main and v* tags also publish them to the GitHub Container Registry.
+# Every push and pull request builds and tests the normal and the desktop image on amd64 and arm64, each on its
+# native runner. Pushes to main and v* tags publish them, and join the two architectures into one tag per image.
+#
+#   server (amd64, arm64) -> desktop (amd64, arm64) -> manifests (server, desktop)
 on:
   push:
     branches: ['**']
@@ -14,85 +16,94 @@ permissions:
 
 env:
   PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+  # Layers are cached in the registry. A fork's pull request can read the cache but not write it.
+  CACHE_WRITE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 
-# Publishing runs are never cancelled, so tags are not left half updated.
+# Publishing runs are never cancelled, so tags are not left half updated
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  build:
-    name: ${{ matrix.image }} (${{ matrix.arch }})
+  server:
+    name: server (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: write
-
     strategy:
       fail-fast: false
       matrix:
-        image: [full, min]
-        arch: [amd64, arm64]
         include:
           - arch: amd64
             runner: ubuntu-26.04
           - arch: arm64
             runner: ubuntu-26.04-arm
-
     steps:
       - uses: actions/checkout@v7
-
-      # A v* tag names the version, everything else uses the one in .env
-      - name: Set the version
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          else
-            VERSION="$(. ./.env && echo "$VERSION")"
-          fi
-          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
-
+      - name: Set up the build
+        run: ./scripts/ci-setup.sh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build
-        run: ./scripts/build.sh "$RELEASE_VERSION" "${{ matrix.image }}"
-
+        run: ./scripts/build.sh "$RELEASE_VERSION" server
       - name: Test
-        run: ./scripts/test.sh "${{ matrix.image }}" "$RELEASE_VERSION"
-
-      - name: Log in to the GitHub registry
-        if: env.PUBLISH == 'true'
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-
+        run: ./scripts/test.sh server "$RELEASE_VERSION"
       # Pushes the image that was just tested
       - name: Push
         if: env.PUBLISH == 'true'
-        run: ./scripts/publish.sh "$RELEASE_VERSION" "${{ matrix.image }}"
+        run: ./scripts/publish.sh "$RELEASE_VERSION" server
 
-  # Runs only when all four images built and passed their tests
+  # After server, so that it builds on the same layers, taken from the cache
+  desktop:
+    name: desktop (${{ matrix.arch }})
+    needs: server
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up the build
+        run: ./scripts/ci-setup.sh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build
+        run: ./scripts/build.sh "$RELEASE_VERSION" desktop
+      - name: Test
+        run: ./scripts/test.sh desktop "$RELEASE_VERSION"
+      - name: Push
+        if: env.PUBLISH == 'true'
+        run: ./scripts/publish.sh "$RELEASE_VERSION" desktop
+
+  # Joins the architectures. Runs only when all four images built and passed their tests.
   manifests:
-    name: Publish multi-arch tags
-    needs: build
+    name: manifests (${{ matrix.image }})
+    needs: [server, desktop]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
-
+    strategy:
+      matrix:
+        image: [server, desktop]
     steps:
       - uses: actions/checkout@v7
-
-      - name: Set the version
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          else
-            VERSION="$(. ./.env && echo "$VERSION")"
-          fi
-          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
-
-      - name: Log in to the GitHub registry
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-
+      - name: Set up the build
+        run: ./scripts/ci-setup.sh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the version and latest tags
-        run: ./scripts/publish-manifests.sh "$RELEASE_VERSION"
+        run: ./scripts/publish-manifests.sh "$RELEASE_VERSION" "${{ matrix.image }}"
