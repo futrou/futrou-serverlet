@@ -1,62 +1,97 @@
 # Futrou Serverlet Images
 
-Ubuntu based container images for workloads managed by Futrou Serverlets.
+Ubuntu 26.04 container images for workloads managed by Futrou Serverlets.
 
 | Image | Contents |
 | --- | --- |
-| `ghcr.io/futrou/serverlet:26.04` | Full image with common tools and Node.js, Bun, Ruby, and Go |
-| `ghcr.io/futrou/serverlet:26.04-min` | Minimal Ubuntu image with systemd and Futrou CLI, without language runtimes |
+| `ghcr.io/futrou/serverlet:26.04` | Ubuntu with systemd, language runtimes and their version managers, Futrou CLI |
+| `ghcr.io/futrou/serverlet:26.04-desktop` | The image above plus an Xfce desktop and Firefox |
 
-Both images are based on `ubuntu:26.04` and are published for `linux/amd64` and `linux/arm64`. The unqualified tags are multi-platform indexes, so Docker selects the right architecture automatically.
-
-Both images include the latest Futrou CLI release at build time as `/bin/futrou`. The build uses Futrou's installer and verifies the downloaded release signature. Ubuntu and Debian locale settings use English (`en_US.UTF-8`). Package caches, build logs, temporary files, and shell history are removed from the final image layers.
-
-The full image's runtime versions are pinned in `.env`: Node.js `26.15.0`, Bun `1.4.5`, Ruby `4.0.10`, and Go `1.27.4`. Node.js 26 is the current LTS line. Bun and Go do not publish LTS channels, so their current stable releases are pinned; Ruby 4.0 is a maintained upstream branch. Change the version fields in `.env` to update them. The minimal image deliberately omits all four runtimes.
-
-Both images start systemd as PID 1, without application services. Journald uses volatile storage and forwards warning-level messages to the container console. Systemd's log level defaults to `warning`; override it with the native `SYSTEMD_LOG_LEVEL` environment variable. Systemd does not provide an environment setting for text versus JSON output; use `journalctl --output=json` when reading the journal as JSON.
-
-Systemd needs `/run` and `/run/lock` as tmpfs mounts and a writable delegated cgroup hierarchy at runtime. A default Docker container with a read-only cgroup mount exits during systemd startup.
-
-## Pull
+Both are published for `linux/amd64` and `linux/arm64`, and Docker picks the right one. `latest` and `latest-desktop` follow the newest published version. Tags of a single architecture end in `-amd64` or `-arm64`.
 
 ```sh
 docker pull ghcr.io/futrou/serverlet:26.04
-docker pull ghcr.io/futrou/serverlet:26.04-min
+docker pull ghcr.io/futrou/serverlet:26.04-desktop
 ```
 
-Architecture-specific tags are available as `26.04-amd64`, `26.04-arm64`, `26.04-min-amd64`, and `26.04-min-arm64`. The moving tags `latest` and `latest-min` follow the latest published version; their architecture-specific companions use `latest-amd64`, `latest-arm64`, `latest-min-amd64`, and `latest-min-arm64`.
+## What is in the image
 
-## Build locally
+- systemd as PID 1, with no application services. Journald keeps the log in memory and forwards warnings to the container console. Set `SYSTEMD_LOG_LEVEL` to change systemd's log level (default `warning`).
+- A `serverlet` user (uid 1000) with `sudo` without a password. The image runs as root; log in as `serverlet`. The working directory is `/srv`.
+- The latest Futrou CLI at build time as `/bin/futrou`, installed with its signature verified.
+- `SERVERLET_IMAGE` names the image, such as `futrou/serverlet:26.04` or `futrou/serverlet:26.04-desktop`, and `SERVERLET_IMAGE_VERSION` is its release version, `26.04`.
+- English locale (`en_US.UTF-8`), UTC time zone and Ubuntu's colored shell prompt.
+- Packages are installed without their recommended extras, and no compilers are left in the image.
 
-Requires Docker with BuildKit enabled.
+## Language runtimes
+
+| Language | Versions in the image | Manager | Also installed as |
+| --- | --- | --- | --- |
+| Node.js | 26 (default), 24 | `node-vm` | `nvm` |
+| Bun | 1.4 (default), 1.3 | `bun-vm` | `bvm` |
+| Ruby | 4 (default), 3 | `ruby-vm` | `rbenv` |
+| Go | 1.27 | `go-vm` | `gvm` |
+| Python | 3 | `python-vm` | `pvm` |
+
+Each build installs the newest release that matches the version. The managers are Futrou's own Bash scripts with the commands of the tools whose names they also carry. They are not those tools, so only the commands listed by `<manager> help` work.
 
 ```sh
-make build
+nvm install 22       # the newest 22.x, and use it
+nvm use 26
+rbenv global 3
 ```
 
-This detects the host OS and architecture, builds both `Dockerfile` and `Dockerfile.min`, and tags them for that architecture, such as `ghcr.io/futrou/serverlet:26.04-amd64` and `ghcr.io/futrou/serverlet:26.04-min-amd64`. Images report `Futrou Serverlet/Ubuntu 26.04` and start in `/srv`. Pass a different release tag as the first argument when needed.
+Switching the version applies to every shell. The `serverlet` user can install more versions without `sudo`. Ruby and Python are compiled from source, so their first install also adds the build tools with `sudo`, which takes several minutes.
 
-## Test local images
+Downloads use HTTPS only and are verified before they are installed:
 
-After building, run the image checks with:
+| Runtime | Verified with |
+| --- | --- |
+| Node.js, Bun, Go | The project's signature |
+| Python | The release's Sigstore bundle |
+| Ruby | SHA-256 from ruby-lang.org, which publishes no signatures |
+
+## Running the images
+
+systemd needs `/run` and `/run/lock` as tmpfs and a writable cgroup. It does not need a privileged container:
 
 ```sh
-make test
+docker run -d --cgroupns=private --security-opt writable-cgroups=true \
+    --tmpfs /run --tmpfs /run/lock ghcr.io/futrou/serverlet:26.04
 ```
 
-This checks both image variants, including language runtime versions, Futrou CLI, locale, working directory, OS name, and the absence of language runtimes in the minimal image. Use `make test-full` or `make test-min` to check one variant. Runtime installation and smoke test scripts live in `src/langs/`; systemd configuration lives in `src/systemd/`.
+The Nasua runtime sets this up by itself for containers that run systemd.
+
+### Desktop
+
+The desktop starts for the `serverlet` user when the machine has a screen at `/dev/fb0`, as a Nasua sandbox does. Plain Docker has none, so there the image runs like the normal one. There is no VNC server in the image. Running the desktop on Nasua has not been verified yet.
+
+## Build and test
+
+Requires Docker with BuildKit.
+
+```sh
+make build   # both images, for this host's architecture
+make test    # or make test-server, make test-desktop
+```
+
+`NASUA_RUNTIME=<runtime> make test-desktop` also checks the running desktop session on a Nasua runtime of your Docker.
+
+## Versions
+
+`.env` is the one place for the registry, the image name, the release version, the Ubuntu version and the runtime versions. The build passes them to the Dockerfile, so build with `make build` rather than a bare `docker build`. A runtime version is a prefix such as `26` or `1.4`. Several separated by commas are all installed, and the first one is the default.
+
+## Layout
+
+`src/` mirrors the file system of the image: a file is copied to the same path, and the scripts in `src/opt/futrou/install/` install the rest. The version managers are in `src/bin/`; their other names are links made while the image is built.
 
 ## CI and publishing
 
-`.github/workflows/build.yml` builds and tests each image (full and minimal) on native `amd64` and `arm64` runners for every push and pull request.
+`.github/workflows/build.yml` runs on every push and pull request. It builds and tests the normal image on `amd64` and `arm64`, then the desktop image on both, each on a native runner. Layers are cached in `ghcr.io/futrou/serverlet-cache`.
 
-Pushes to `main` and `v*` tags also publish to the GitHub Container Registry (`ghcr.io/futrou/serverlet`). Each tested image is pushed with its architecture tag. Once all four pass, the multi-platform version tags and `latest` tags are updated. No extra secrets are needed.
+Pushes to `main` and `v*` tags also publish to `ghcr.io/futrou/serverlet`. A push to `main` publishes the version in `.env`; a tag such as `v26.05` publishes `26.05`. Both move `latest`. The multi-platform tags are updated only when all four builds pass.
 
-To publish by hand, run `docker login ghcr.io`, then `make publish` on both an `amd64` and an `arm64` host, then `scripts/publish-manifests.sh` once.
-
-## Versioning
-
-The tracked `.env` file defines `NAME`, `VERSION`, and `REGISTRY_URL`. A push to `main` publishes the version in `.env`; a tag such as `v26.05` publishes `26.05` instead. Both also move `latest`.
+To publish by hand, run `docker login ghcr.io`, then `make publish` on an `amd64` and on an `arm64` host, then `scripts/publish-manifests.sh` once.
 
 ## Repository mirroring
 

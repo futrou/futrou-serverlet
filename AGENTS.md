@@ -1,16 +1,19 @@
 # Futrou Serverlet Images
 
-Ubuntu based container images for Futrou Serverlets: the full image (`Dockerfile`) and the
-minimal one (`Dockerfile.min`). Runtime install and smoke test scripts live in `src/langs/`,
-systemd configuration in `src/systemd/`, build and publish scripts in `scripts/`.
+Ubuntu based container images for Futrou Serverlets: the normal image (`Dockerfile`) and the desktop
+one (`Dockerfile.desktop`), which builds on it. `src/` mirrors the file system of the image, the version
+managers are in `src/bin/`, and build, test and publish scripts are in `scripts/`.
 
 ## After every change, keep these in sync
 
 - **Versions:** `.env` is tracked and holds the image name, release version and runtime
   versions. `README.md` repeats them, so update both together. Never put secrets in `.env`.
-- **Both images:** a change to the base setup, locale or systemd usually belongs in both
-  `Dockerfile` and `Dockerfile.min`. The minimal image has no language runtimes.
-- **Tests:** cover new behaviour in `tests/test-image.sh`.
+- **Both images:** what belongs to every machine goes into `Dockerfile`, only the desktop into
+  `Dockerfile.desktop`. A file in `src/` for the desktop must be removed by `system.sh`.
+- **Version managers:** each is a self-contained script, without a shared helper. Download only over
+  HTTPS and verify what is downloaded. Other names are links made in `system.sh`, never copies or
+  links in `src/`.
+- **Tests:** cover new behaviour in `scripts/test.sh`.
 - **Docs:** update `README.md` when behaviour, tags or commands change.
 
 ## Before every commit
