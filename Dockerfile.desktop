@@ -5,6 +5,7 @@
 ARG SERVER_IMAGE
 FROM ${SERVER_IMAGE}
 
+ARG BUILD_DATE
 COPY --exclude=bin src/ /
 COPY src/bin/ /bin/
 ENV SERVERLET_IMAGE="${SERVERLET_IMAGE}-desktop"

@@ -6,6 +6,8 @@ FROM ${BASE_IMAGE} AS futrou-cli
 
 ENV DEBIAN_FRONTEND=noninteractive \
     FUTROU_INSTALL=/out
+# The day of the build, so that "latest" is not taken from the cache of an earlier day
+ARG BUILD_DATE
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
@@ -43,8 +45,10 @@ RUN for v in $(echo "$RUBY_VERSION" | tr , ' '); do RUBY_CONFIGURE_OPTS=--disabl
     && ruby-vm global "${RUBY_VERSION%%,*}" && ruby-vm rehash
 RUN for v in $(echo "$GO_VERSION" | tr , ' '); do go-vm install "$v" || exit 1; done && go-vm global "${GO_VERSION%%,*}"
 RUN for v in $(echo "$PYTHON_VERSION" | tr , ' '); do python-vm install "$v" || exit 1; done && python-vm global "${PYTHON_VERSION%%,*}"
+COPY src/opt/futrou/install/trim.sh /opt/futrou/install/
+RUN /opt/futrou/install/trim.sh
 
-FROM base AS server
+FROM base AS system
 
 ARG SERVERLET_IMAGE_NAME
 ARG SERVERLET_IMAGE_VERSION
@@ -64,7 +68,18 @@ COPY --exclude=bin src/ /
 COPY src/bin/ /bin/
 ENV SERVERLET_IMAGE_VERSION="${SERVERLET_IMAGE_VERSION}" \
     SERVERLET_IMAGE="${SERVERLET_IMAGE_NAME}:${SERVERLET_IMAGE_VERSION}"
+# Declared here: the layers above stay cached, the package upgrade below runs again every day
+ARG BUILD_DATE
 RUN /opt/futrou/install/system.sh
+
+# The image is the finished system as one layer. What was deleted or changed on the way takes no space.
+FROM scratch
+
+ARG SERVERLET_IMAGE_NAME
+ARG SERVERLET_IMAGE_VERSION
+COPY --from=system / /
+ENV SERVERLET_IMAGE_VERSION="${SERVERLET_IMAGE_VERSION}" \
+    SERVERLET_IMAGE="${SERVERLET_IMAGE_NAME}:${SERVERLET_IMAGE_VERSION}"
 
 ENV LANG=en_US.UTF-8 \
     LANGUAGE=en_US:en \
@@ -73,7 +88,7 @@ ENV LANG=en_US.UTF-8 \
     HISTFILE=/dev/null \
     BUN_INSTALL=/opt/bun \
     GOPATH=/srv/go \
-    PATH=/opt/nvm/current/bin:/opt/bvm/current/bin:/opt/bun/bin:/opt/rbenv/shims:/opt/gvm/current/bin:/opt/pvm/current/bin:${PATH} \
+    PATH=/opt/nvm/current/bin:/opt/bvm/current/bin:/opt/bun/bin:/opt/rbenv/shims:/opt/gvm/current/bin:/opt/pvm/current/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     SYSTEMD_LOG_LEVEL=warning
 WORKDIR /srv
 STOPSIGNAL SIGRTMIN+3

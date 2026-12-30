@@ -22,7 +22,7 @@ docker pull futrou/serverlet:26.04          # the same images on Docker Hub
 - The latest Futrou CLI at build time as `/bin/futrou`, installed with its signature verified.
 - `SERVERLET_IMAGE` names the image, such as `futrou/serverlet:26.04.0` or `futrou/serverlet:26.04.0-desktop`, and `SERVERLET_IMAGE_VERSION` is its release version.
 - English locale (`en_US.UTF-8`), UTC time zone and Ubuntu's colored shell prompt.
-- Packages are installed without their recommended extras, and no compilers are left in the image.
+- Packages are installed without their recommended extras, and no compilers are left in the image. The runtimes come without static libraries, debug symbols of what is compiled here, Node.js headers, Go's own tests and Python's byte code. The normal image is a single layer. Every day's first build takes the newest base image, Ubuntu packages and Futrou CLI.
 
 ## Docker
 

@@ -12,6 +12,7 @@ chown -R root:root /usr/local/bin /usr/share/backgrounds
 # The packages keep the configuration files that src/ brought
 
 apt-get update
+apt-get upgrade -y --no-install-recommends -o Dpkg::Options::=--force-confold
 apt-get install -y --no-install-recommends gnupg
 install -d -m 755 /etc/apt/keyrings
 curl --fail --location --silent --show-error https://packages.mozilla.org/apt/repo-signing-key.gpg \

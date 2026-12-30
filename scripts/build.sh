@@ -34,7 +34,8 @@ cache_args() {
 build_server() {
     # A desktop build only reads this cache: the server build has already written it
     cache_args server "$([[ "$VARIANT" == desktop ]] && echo false || echo true)"
-    docker build --platform "$PLATFORM" --provenance=false "${CACHE[@]}" \
+    docker build --platform "$PLATFORM" --provenance=false --pull "${CACHE[@]}" \
+        --build-arg BUILD_DATE="$(date -u +%F)" \
         --build-arg BASE_IMAGE="$BASE_IMAGE" \
         --build-arg SERVERLET_IMAGE_NAME="$NAME" \
         --build-arg SERVERLET_IMAGE_VERSION="$TAG" \
@@ -52,6 +53,7 @@ build_server() {
 build_desktop() {
     cache_args desktop true
     docker build --platform "$PLATFORM" --provenance=false "${CACHE[@]}" \
+        --build-arg BUILD_DATE="$(date -u +%F)" \
         --build-arg SERVER_IMAGE="$IMAGE:$TAG-$CURRENT_ARCH" \
         --label "$SOURCE_LABEL" \
         -t "$IMAGE:$TAG-desktop-$CURRENT_ARCH" --progress=plain -f Dockerfile.desktop .

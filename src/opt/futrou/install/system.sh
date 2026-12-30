@@ -1,10 +1,16 @@
 #!/bin/bash
 # Sets up the system of the normal image.
 set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+# The newest packages. BUILD_DATE (build.sh) keeps this from being taken from a cache of another day.
+apt-get update
+apt-get upgrade --yes --no-install-recommends -o Dpkg::Options::=--force-confold
+apt-get clean
 
 # Only the desktop image needs these (Dockerfile.desktop copies them again)
 rm -rf /etc/X11/xorg.conf /etc/systemd/system/futrou-desktop.service /etc/xdg/xfce4 /usr/local/bin/futrou-session \
-    /usr/share/backgrounds/futrou.png /opt/futrou/install/desktop.sh
+    /usr/share/backgrounds/futrou.png /opt/futrou/install/desktop.sh /opt/futrou/install/trim.sh
 /opt/futrou/install/permissions.sh
 
 # The usual names of the version managers are links to them
@@ -35,4 +41,10 @@ install -m 644 /etc/skel/.bashrc /root/.bashrc
 systemctl mask tmp.mount
 # The base image forbids packages to start their services; a server should start them
 rm -f /usr/sbin/policy-rc.d
+# Not needed to run: a process manager of the base image that nothing uses, debugging and test tools of containerd
+# and Docker, translations of the core tools, and what apt and dpkg keep about earlier installs
+rm -f /usr/bin/pebble /usr/bin/ctr /usr/bin/containerd-stress /usr/libexec/docker/cli-plugins/docker-trust
+rm -rf /usr/share/coreutils/locales /usr/share/info/* /var/lib/apt/lists/* /var/cache/apt/* /var/cache/debconf/*-old \
+    /var/lib/dpkg/*-old
+
 rm -rf /var/log/* /tmp/* /var/tmp/* /root/.bash_history
