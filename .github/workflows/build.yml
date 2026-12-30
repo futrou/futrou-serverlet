@@ -3,7 +3,9 @@ name: Build
 # Every push and pull request builds and tests the normal and the desktop image on amd64 and arm64, each on its
 # native runner. Pushes to main and v* tags publish them, and join the two architectures into one tag per image.
 #
-#   server (amd64, arm64) -> desktop (amd64, arm64) -> manifests (server, desktop)
+#   server (amd64, arm64) -> desktop (amd64, arm64) -> manifests (server, desktop) -> release
+#
+# A release (main only) tags the commit that was built as v<version>, and bumps the patch number in .env.
 on:
   push:
     branches: ['**']
@@ -19,10 +21,10 @@ env:
   # Layers are cached in the registry. A fork's pull request can read the cache but not write it.
   CACHE_WRITE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 
-# Publishing runs are never cancelled, so tags are not left half updated
+# A new commit cancels the run of the previous one on the same branch, also on main
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: true
 
 jobs:
   server:
@@ -117,4 +119,48 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup
       - name: Publish the version and latest tags
-        run: ./scripts/publish-manifests.sh "$RELEASE_VERSION" "${{ matrix.image }}"
+        run: ./scripts/publish.sh "$RELEASE_VERSION" "${{ matrix.image }}" manifests
+
+  release:
+    name: release
+    needs: manifests
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Tag, bump the version and create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "Futrou Bot"
+          git config user.email "bot@futrou.com"
+          . ./.env
+          version="$SERVERLET_IMAGE_VERSION"
+          if [[ ! "$version" =~ ^([0-9]+\.[0-9]+)\.([0-9]+)$ ]]; then
+              echo "SERVERLET_IMAGE_VERSION must be major.minor.patch, not $version" >&2
+              exit 1
+          fi
+          next="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1))"
+
+          git tag "v$version" "$GITHUB_SHA"
+          sed -i "s/^SERVERLET_IMAGE_VERSION=.*/SERVERLET_IMAGE_VERSION=$next/" .env
+          git commit -m "Build - bump the version" .env
+          # Both or neither. A newer commit on main rejects this, and its own run releases the version.
+          if ! git push --atomic origin HEAD:main "v$version"; then
+              git fetch origin main
+              if [[ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]]; then
+                  echo "main has moved on, its build will release $version"
+                  exit 0
+              fi
+              exit 1
+          fi
+
+          gh release create "v$version" --title "v$version" --generate-notes --verify-tag
+          # Pushes made with the workflow's token start no other workflow, so the GitLab mirror is started here
+          gh workflow run mirror.yml --ref main
