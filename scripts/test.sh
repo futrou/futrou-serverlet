@@ -78,7 +78,10 @@ test_system() {
                 [[ "$(sudo su - serverlet -c "echo \$SERVERLET_IMAGE_VERSION")" == "$IMAGE_TAG" ]]
                 [[ "$(sudo su - serverlet -c "echo \$SERVERLET_IMAGE")" == "$IMAGE_NAME" ]]
                 [[ ! -e /usr/sbin/policy-rc.d ]]
-                ! command -v gcc
+                # "! command" does not stop a script, so checks that something is not so go through this
+                not() { if "$@"; then echo "should have failed: $*" >&2; exit 1; fi; }
+                not command -v gcc g++ make
+                [[ -z "$(dpkg-query -Wf "\${Package}\n" | grep -E -e "-dev$|^(gcc|g\+\+|clang)(-[0-9]+)?$|^(make|build-essential|cosign)$")" ]]
                 sudo -n true
                 # Starting a shell prints nothing
                 [[ -z "$(bash -lc true 2>&1)" ]]
@@ -100,8 +103,10 @@ test_system() {
                 is "$(python -c "import platform; print(platform.python_version())")" "$PYTHON_VERSION"
                 python -c "import ssl, sqlite3, lzma, bz2, ctypes, uuid, readline, compression.zstd"
                 pip --version >/dev/null
+                # The trimmed runtimes still compile and run
+                (cd /tmp && printf "package main\nimport \"fmt\"\nfunc main() { fmt.Println() }\n" > hello.go && GOCACHE=/tmp/gocache go run hello.go >/dev/null)
                 # Every library that the built runtimes load is in the image
-                ! find /opt -type f \( -name "*.so" -o -path "*/bin/*" \) -exec ldd {} + 2>/dev/null | grep "not found"
+                [[ -z "$(find /opt -type f \( -name "*.so" -o -path "*/bin/*" \) -exec ldd {} + 2>/dev/null | grep "not found")" ]]
 
                 for tool in node bun go ruby python; do "$tool-vm" help >/dev/null; done
                 pvm help | grep -qx "Futrou - Python Version Manager"
@@ -121,6 +126,7 @@ test_system() {
         -e NODE_VERSION="$NODE_VERSION" -e BUN_VERSION="$BUN_VERSION" -e GO_VERSION="$GO_VERSION" "$1" -lc '
         set -euo pipefail
         NODE_VERSION="${NODE_VERSION%%,*}" BUN_VERSION="${BUN_VERSION%%,*}" GO_VERSION="${GO_VERSION%%,*}"
+        not() { if "$@"; then echo "should have failed: $*" >&2; exit 1; fi; }
         go_default="$(gvm current)"
         nvm install 22
         [[ "$(node --version)" == v22.* ]]
@@ -128,7 +134,7 @@ test_system() {
         echo "$NODE_VERSION" > /tmp/.nvmrc && (cd /tmp && nvm use)
         [[ "$(node --version)." == "v$NODE_VERSION."* ]]
         nvm uninstall 22
-        ! nvm use 22 2>/dev/null
+        not nvm use 22 2>/dev/null
 
         bvm install 1.2.0
         [[ "$(bun --version)" == 1.2.0 ]]
@@ -144,9 +150,9 @@ test_system() {
 
         # An archive that the known key did not sign is refused
         sudo cp /usr/share/futrou/keys/bun.gpg /usr/share/futrou/keys/go.gpg
-        ! gvm install go1.25.0
+        not gvm install go1.25.0
         [[ "$(gvm current)" == "$go_default" ]]
-        ! gvm list | grep -q 1.25.0
+        [[ "$(gvm list)" != *1.25.0* ]]
 
         # "global" is for all users, "use" only for the user who runs it
         sudo useradd --create-home other
@@ -165,7 +171,7 @@ test_system() {
         [[ "$(nvm current)" == v26.* && "$(nvm global)" == v24.* ]]
         nvm use global && rbenv use global
         [[ "$(node --version)" == v24.* && "$(ruby -e "puts RUBY_VERSION")" == 3.* ]]
-        ! other "nvm global 26"
+        not other "nvm global 26"
         nvm global 26 && bvm global 1.4 && rbenv global 4 && bvm use global
 
         rbenv install --list | grep -qx "$(rbenv version)"
