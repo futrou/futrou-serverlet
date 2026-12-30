@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 source .env
+VERSION="${2:-$VERSION}"
 
 VARIANT="${1:-all}"
 ARCH="$(uname -m)"
@@ -12,8 +13,8 @@ case "$ARCH" in
     aarch64|arm64) ARCH=arm64 ;;
     *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
-IMAGE="${REGISTRY_URL:-docker.io/futrou}/${NAME}:${VERSION}-${ARCH}"
-MIN_IMAGE="${REGISTRY_URL:-docker.io/futrou}/${NAME}:${VERSION}-min-${ARCH}"
+IMAGE="$REGISTRY_URL/${NAME}:${VERSION}-${ARCH}"
+MIN_IMAGE="$REGISTRY_URL/${NAME}:${VERSION}-min-${ARCH}"
 export OS_NAME="Futrou Serverlet/Ubuntu ${VERSION}"
 
 test_full() {
@@ -59,5 +60,5 @@ case "$VARIANT" in
     all) test_full; test_min ;;
     full) test_full ;;
     min) test_min ;;
-    *) echo "Usage: $0 [all|full|min]" >&2; exit 64 ;;
+    *) echo "Usage: $0 [all|full|min] [version]" >&2; exit 64 ;;
 esac

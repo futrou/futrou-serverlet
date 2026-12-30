@@ -5,7 +5,7 @@ SCRIPTS_DIR := ./scripts
 build:
 	@$(SCRIPTS_DIR)/build.sh
 
-publish:
+publish: build
 	@$(SCRIPTS_DIR)/publish.sh
 
 test:

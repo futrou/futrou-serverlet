@@ -4,8 +4,8 @@ Ubuntu based container images for workloads managed by Futrou Serverlets.
 
 | Image | Contents |
 | --- | --- |
-| `futrou/serverlet:26.04` | Full image with common tools and Node.js, Bun, Ruby, and Go |
-| `futrou/serverlet:26.04-min` | Minimal Ubuntu image with systemd and Futrou CLI, without language runtimes |
+| `ghcr.io/futrou/serverlet:26.04` | Full image with common tools and Node.js, Bun, Ruby, and Go |
+| `ghcr.io/futrou/serverlet:26.04-min` | Minimal Ubuntu image with systemd and Futrou CLI, without language runtimes |
 
 Both images are based on `ubuntu:26.04` and are published for `linux/amd64` and `linux/arm64`. The unqualified tags are multi-platform indexes, so Docker selects the right architecture automatically.
 
@@ -20,8 +20,8 @@ Systemd needs `/run` and `/run/lock` as tmpfs mounts and a writable delegated cg
 ## Pull
 
 ```sh
-docker pull futrou/serverlet:26.04
-docker pull futrou/serverlet:26.04-min
+docker pull ghcr.io/futrou/serverlet:26.04
+docker pull ghcr.io/futrou/serverlet:26.04-min
 ```
 
 Architecture-specific tags are available as `26.04-amd64`, `26.04-arm64`, `26.04-min-amd64`, and `26.04-min-arm64`. The moving tags `latest` and `latest-min` follow the latest published version; their architecture-specific companions use `latest-amd64`, `latest-arm64`, `latest-min-amd64`, and `latest-min-arm64`.
@@ -34,7 +34,7 @@ Requires Docker with BuildKit enabled.
 make build
 ```
 
-This detects the host OS and architecture, builds both `Dockerfile` and `Dockerfile.min`, and tags them for that architecture, such as `futrou/serverlet:26.04-amd64` and `futrou/serverlet:26.04-min-amd64`. Images report `Futrou Serverlet/Ubuntu 26.04` and start in `/srv`. Pass a different release tag as the first argument when needed.
+This detects the host OS and architecture, builds both `Dockerfile` and `Dockerfile.min`, and tags them for that architecture, such as `ghcr.io/futrou/serverlet:26.04-amd64` and `ghcr.io/futrou/serverlet:26.04-min-amd64`. Images report `Futrou Serverlet/Ubuntu 26.04` and start in `/srv`. Pass a different release tag as the first argument when needed.
 
 ## Test local images
 
@@ -46,21 +46,17 @@ make test
 
 This checks both image variants, including language runtime versions, Futrou CLI, locale, working directory, OS name, and the absence of language runtimes in the minimal image. Use `make test-full` or `make test-min` to check one variant. Runtime installation and smoke test scripts live in `src/langs/`; systemd configuration lives in `src/systemd/`.
 
-## Publish
+## CI and publishing
 
-Publishing requires Docker Buildx with support for `linux/amd64` and `linux/arm64`, plus Docker Hub credentials:
+`.github/workflows/build.yml` builds and tests each image (full and minimal) on native `amd64` and `arm64` runners for every push and pull request.
 
-```sh
-export DOCKERHUB_USERNAME=your-dockerhub-user
-export DOCKERHUB_TOKEN=your-dockerhub-token
-make publish
-```
+Pushes to `main` and `v*` tags also publish to the GitHub Container Registry (`ghcr.io/futrou/serverlet`). Each tested image is pushed with its architecture tag. Once all four pass, the multi-platform version tags and `latest` tags are updated. No extra secrets are needed.
 
-`make publish` runs `scripts/publish.sh`, which builds and pushes both Dockerfiles for the host architecture. Run it on both an `amd64` and an `arm64` host, then run `scripts/publish-manifests.sh` once to create the combined versioned and moving manifest tags. CI does not publish images.
+To publish by hand, run `docker login ghcr.io`, then `make publish` on both an `amd64` and an `arm64` host, then `scripts/publish-manifests.sh` once.
 
 ## Versioning
 
-The tracked `.env` file defines `NAME`, `VERSION`, and `REGISTRY_URL`. Update `VERSION` for each release. To publish a different version than the one in `.env`, pass it as the first argument to both scripts.
+The tracked `.env` file defines `NAME`, `VERSION`, and `REGISTRY_URL`. A push to `main` publishes the version in `.env`; a tag such as `v26.05` publishes `26.05` instead. Both also move `latest`.
 
 ## Repository mirroring
 

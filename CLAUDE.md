@@ -34,5 +34,7 @@ systemd configuration in `src/systemd/`, build and publish scripts in `scripts/`
 
 - GitHub (`origin`) and GitLab (`gitlab`) mirror each other. GitLab mirrors to GitHub through
   its project settings and GitHub mirrors to GitLab with `.github/workflows/mirror.yml`.
-  Do not add a `.gitlab-ci.yml`. CI does not build or publish images.
+  Do not add a `.gitlab-ci.yml`.
+- `.github/workflows/build.yml` builds and tests every image on `amd64` and `arm64`; pushes to
+  `main` and `v*` tags publish to `ghcr.io/futrou/serverlet`, always moving `latest`.
 - Do not rewrite pushed history on `main`: the mirror can bring the old commits back.

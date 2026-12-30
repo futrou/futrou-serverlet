@@ -1,0 +1,98 @@
+name: Build
+
+# Every push and pull request builds and tests each image on its native architecture.
+# Pushes to main and v* tags also publish them to the GitHub Container Registry.
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+
+# Publishing runs are never cancelled, so tags are not left half updated.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [full, min]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # A v* tag names the version, everything else uses the one in .env
+      - name: Set the version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(. ./.env && echo "$VERSION")"
+          fi
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: ./scripts/build.sh "$RELEASE_VERSION" "${{ matrix.image }}"
+
+      - name: Test
+        run: ./scripts/test.sh "${{ matrix.image }}" "$RELEASE_VERSION"
+
+      - name: Log in to the GitHub registry
+        if: env.PUBLISH == 'true'
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      # Pushes the image that was just tested
+      - name: Push
+        if: env.PUBLISH == 'true'
+        run: ./scripts/publish.sh "$RELEASE_VERSION" "${{ matrix.image }}"
+
+  # Runs only when all four images built and passed their tests
+  manifests:
+    name: Publish multi-arch tags
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set the version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(. ./.env && echo "$VERSION")"
+          fi
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Log in to the GitHub registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish the version and latest tags
+        run: ./scripts/publish-manifests.sh "$RELEASE_VERSION"

@@ -1,42 +1,24 @@
 #!/usr/bin/env bash
+# Pushes images made by build.sh for this host's architecture. Needs `docker login` first.
+# Usage: publish.sh [version] [full|min|all]
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 source .env
 VERSION="${1:-$VERSION}"
-ARCH="${2:-$(uname -m)}"
+VARIANT="${2:-all}"
+ARCH="$(uname -m)"
 case "$ARCH" in
     x86_64) ARCH=amd64 ;;
     aarch64|arm64) ARCH=arm64 ;;
-    amd64) ;;
     *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
-IMAGE="${IMAGE_REPOSITORY:-${REGISTRY_URL:-docker.io/futrou}/$NAME}"
+IMAGE="$REGISTRY_URL/$NAME"
 
-if [[ -z "${DOCKERHUB_USERNAME:-}" || -z "${DOCKERHUB_TOKEN:-}" ]]; then
-    echo "Set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN to publish images." >&2
-    exit 1
-fi
-
-echo "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
-
-publish_variant() {
-    local dockerfile="$1" suffix="$2" tag="${IMAGE}:${VERSION}${suffix}-${ARCH}"
-    local -a build_args=(--build-arg "IMAGE_VERSION=$VERSION")
-    if [[ "$dockerfile" == Dockerfile ]]; then
-        build_args+=(
-            --build-arg "NODE_VERSION=$NODE_VERSION"
-            --build-arg "NVM_VERSION=$NVM_VERSION"
-            --build-arg "BUN_VERSION=$BUN_VERSION"
-            --build-arg "RUBY_VERSION=$RUBY_VERSION"
-            --build-arg "GO_VERSION=$GO_VERSION"
-        )
-    fi
-    docker buildx build --platform "linux/$ARCH" "${build_args[@]}" \
-        -f "$dockerfile" --push -t "$tag" "$ROOT_DIR"
-}
-
-publish_variant Dockerfile ""
-publish_variant Dockerfile.min "-min"
-echo "Published architecture-specific images for linux/$ARCH at version $VERSION"
+case "$VARIANT" in
+    all) docker push "$IMAGE:$VERSION-$ARCH"; docker push "$IMAGE:$VERSION-min-$ARCH" ;;
+    full) docker push "$IMAGE:$VERSION-$ARCH" ;;
+    min) docker push "$IMAGE:$VERSION-min-$ARCH" ;;
+    *) echo "Usage: $0 [version] [full|min|all]" >&2; exit 64 ;;
+esac

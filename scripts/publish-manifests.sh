@@ -5,13 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 source .env
 VERSION="${1:-$VERSION}"
-IMAGE="${IMAGE_REPOSITORY:-${REGISTRY_URL:-docker.io/futrou}/$NAME}"
-
-if [[ -z "${DOCKERHUB_USERNAME:-}" || -z "${DOCKERHUB_TOKEN:-}" ]]; then
-    echo "Set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN to publish image manifests." >&2
-    exit 1
-fi
-echo "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
+# Needs `docker login` first
+IMAGE="$REGISTRY_URL/$NAME"
 
 publish_variant() {
     local suffix="$1"
