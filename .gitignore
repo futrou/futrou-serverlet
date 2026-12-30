@@ -1,0 +1,24 @@
+# Local build output
+/dist/
+/build/
+
+# Environment overrides and credentials
+.env.local
+.env.*.local
+
+# IDEs
+.idea/
+.vscode/
+
+# Logs and temporary files
+*.log
+tmp/
+*.test
+.coverage/
+
+# AI tools
+.claude/
+.cursor/
+.codex/
+.agents/
+.gemini/

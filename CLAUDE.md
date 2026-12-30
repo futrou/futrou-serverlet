@@ -1,0 +1,37 @@
+# Futrou Serverlet Images
+
+Ubuntu based container images for Futrou Serverlets: the full image (`Dockerfile`) and the
+minimal one (`Dockerfile.min`). Runtime install and smoke test scripts live in `src/langs/`,
+systemd configuration in `src/systemd/`, build and publish scripts in `scripts/`.
+
+## After every change, keep these in sync
+
+- **Versions:** `.env` is tracked and holds the image name, release version and runtime
+  versions. `README.md` repeats them, so update both together. Never put secrets in `.env`.
+- **Both images:** a change to the base setup, locale or systemd usually belongs in both
+  `Dockerfile` and `Dockerfile.min`. The minimal image has no language runtimes.
+- **Tests:** cover new behaviour in `tests/test-image.sh`.
+- **Docs:** update `README.md` when behaviour, tags or commands change.
+
+## Before every commit
+
+- `make build` and `make test` must both pass after a change to the images or scripts. Fix
+  failures instead of committing around them.
+- **HARD RULE: every commit subject starts with its type, then ` - `, then the real message**
+  (`Feat - add Deno to the full image`, `Fix - keep the locale in login shells`,
+  `Docs - describe repository mirroring`). Types: `Feat` (new feature or behaviour), `Fix`
+  (bug fix), `Perf`, `Refactor`, `Docs`, `Test`, `Build` (build, CI, dependencies, release),
+  `Chore` (everything else, such as removing unused code). One type per commit: split a commit
+  that is both a feature and a fix. The message says what changed for the user, short and
+  imperative, not "update stuff".
+- Never name dependencies or their versions in a commit message; write what it means
+  (`Build - security fixes and upgrades of 3 dependencies`).
+- Build, test and commit once per finished piece of work, not per tweak.
+- **Do not add a `Co-Authored-By` line** (or any other co-author/attribution trailer) to commits.
+- Commit as `Futrou Team <info@futrou.com>`.
+
+## Repositories
+
+- GitHub (`origin`) and GitLab (`gitlab`) mirror each other (`.github/workflows/mirror.yml`
+  and `.gitlab-ci.yml`). GitLab CI only mirrors; it does not build or publish images.
+- Do not rewrite pushed history on `main`: the mirror can bring the old commits back.
