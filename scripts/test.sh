@@ -1,5 +1,182 @@
-#!/usr/bin/env bash
+#!/bin/bash
+# Usage: test.sh [server|desktop|all] [version]. Tests the images made by build.sh.
+# Plain Docker has no screen, so the desktop session is tested only with NASUA_RUNTIME set to a Nasua
+# runtime of this Docker (for example nasua-host).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-exec "$ROOT_DIR/tests/test-image.sh" "$@"
+cd "$ROOT_DIR"
+source .env
+VARIANT="${1:-all}"
+VERSION="${2:-$SERVERLET_IMAGE_VERSION}"
+ARCH="$(uname -m)"
+case "$ARCH" in
+    x86_64) ARCH=amd64 ;;
+    aarch64|arm64) ARCH=arm64 ;;
+    *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+esac
+CONTAINER=""
+trap '[[ -z "$CONTAINER" ]] || docker rm -f "$CONTAINER" >/dev/null' EXIT
+
+# Boots the image with systemd as PID 1, without a privileged container
+boot() {
+    CONTAINER="$(docker run -d --cgroupns=private --security-opt writable-cgroups=true \
+        --tmpfs /run --tmpfs /run/lock "$1")"
+    local state=""
+    for _ in $(seq 60); do
+        state="$(docker exec "$CONTAINER" systemctl is-system-running 2>/dev/null || true)"
+        [[ "$state" == running || "$state" == degraded ]] && break
+        sleep 1
+    done
+    if [[ "$state" != running ]]; then
+        echo "systemd is '$state' instead of running" >&2
+        docker logs "$CONTAINER" >&2
+        docker exec "$CONTAINER" systemctl --failed --no-pager >&2 || true
+        exit 1
+    fi
+}
+
+remove() {
+    docker rm -f "$CONTAINER" >/dev/null
+    CONTAINER=""
+}
+
+# The system and the runtimes, as root and as the serverlet user
+test_system() {
+    local user
+    for user in root serverlet; do
+        docker run --rm --user "$user" --entrypoint /bin/bash \
+            -e NODE_VERSION="$NODE_VERSION" -e BUN_VERSION="$BUN_VERSION" -e RUBY_VERSION="$RUBY_VERSION" \
+            -e GO_VERSION="$GO_VERSION" -e PYTHON_VERSION="$PYTHON_VERSION" -e OS_NAME="Futrou Serverlet/Ubuntu $VERSION" -e IMAGE_NAME="$2" -e IMAGE_TAG="$VERSION" \
+            "$1" -lc '
+                set -euo pipefail
+                [[ "$PWD" == /srv ]]
+                . /etc/os-release
+                [[ "$PRETTY_NAME" == "$OS_NAME" ]]
+                [[ "$LANG" == en_US.UTF-8 ]]
+                [[ "$SERVERLET_IMAGE" == "$IMAGE_NAME" ]]
+                [[ "$SERVERLET_IMAGE_VERSION" == "$IMAGE_TAG" ]]
+                [[ "$(sudo su - serverlet -c "echo \$SERVERLET_IMAGE_VERSION")" == "$IMAGE_TAG" ]]
+                [[ "$(sudo su - serverlet -c "echo \$SERVERLET_IMAGE")" == "$IMAGE_NAME" ]]
+                [[ ! -e /usr/sbin/policy-rc.d ]]
+                ! command -v gcc
+                sudo -n true
+                # Starting a shell prints nothing
+                [[ -z "$(bash -lc true 2>&1)" ]]
+                [[ -z "$(sudo su - serverlet -c true 2>&1)" ]]
+                [[ "$(TERM=xterm bash -ic "echo \"\$PS1\"" 2>/dev/null)" == *"01;32m"* ]]
+                futrou version
+
+                # Versions are prefixes ("26"), a list installs all and the first one is the default
+                is() { [[ "$1." == "${2%%,*}."* ]] || { echo "expected ${2%%,*}, got $1" >&2; return 1; }; }
+                is "$(node --version)" "v$NODE_VERSION"
+                is "$(bun --version)" "$BUN_VERSION"
+                is "$(ruby -e "print RUBY_VERSION")" "$RUBY_VERSION"
+                is "$(go version | awk "{print \$3}")" "go$GO_VERSION"
+                for v in ${NODE_VERSION//,/ }; do nvm which "$v" >/dev/null; done
+                for v in ${BUN_VERSION//,/ }; do bvm which "$v" >/dev/null; done
+                for v in ${GO_VERSION//,/ }; do gvm list | grep -q " go${v}\b"; done
+                for v in ${RUBY_VERSION//,/ }; do rbenv versions | grep -q " ${v}\b"; done
+
+                is "$(python -c "import platform; print(platform.python_version())")" "$PYTHON_VERSION"
+                python -c "import ssl, sqlite3, lzma, bz2, ctypes, uuid, readline, compression.zstd"
+                pip --version >/dev/null
+                # Every library that the built runtimes load is in the image
+                ! find /opt -type f \( -name "*.so" -o -path "*/bin/*" \) -exec ldd {} + 2>/dev/null | grep "not found"
+
+                for tool in node bun go ruby python; do "$tool-vm" help >/dev/null; done
+                pvm help | grep -qx "Futrou - Python Version Manager"
+                nvm help | grep -qx "Futrou - Node Version Manager"
+                bvm | grep -qx "Futrou - Bun Version Manager"
+                gvm | grep -qx "Futrou - Go Version Manager"
+                rbenv | grep -qx "Futrou - Ruby Version Manager"
+                is "$(nvm current)" "v$NODE_VERSION"
+                is "$(rbenv version)" "$RUBY_VERSION"
+                # Login shells of a user do not inherit the container environment
+                sudo su - serverlet -c "node --version && bun --version && ruby --version && go version" >/dev/null
+            '
+    done
+    # Installing, switching and removing versions
+    docker run --rm --user serverlet --entrypoint /bin/bash \
+        -e NODE_VERSION="$NODE_VERSION" -e BUN_VERSION="$BUN_VERSION" -e GO_VERSION="$GO_VERSION" "$1" -c '
+        set -euo pipefail
+        NODE_VERSION="${NODE_VERSION%%,*}" BUN_VERSION="${BUN_VERSION%%,*}" GO_VERSION="${GO_VERSION%%,*}"
+        go_default="$(gvm current)"
+        nvm install 22
+        [[ "$(node --version)" == v22.* ]]
+        npm --version >/dev/null
+        echo "$NODE_VERSION" > /tmp/.nvmrc && (cd /tmp && nvm use)
+        [[ "$(node --version)." == "v$NODE_VERSION."* ]]
+        nvm uninstall 22
+        ! nvm use 22 2>/dev/null
+
+        bvm install 1.2.0
+        [[ "$(bun --version)" == 1.2.0 ]]
+        bvm use "$BUN_VERSION"
+        [[ "$(bun --version)." == "$BUN_VERSION."* ]]
+        bvm uninstall 1.2.0
+
+        gvm install go1.25.0 -B
+        [[ "$(go version)" == *"go1.25.0 "* ]]
+        gvm use "$go_default" --default
+        [[ "$(go version)" == *"$go_default "* ]]
+        gvm uninstall go1.25.0
+
+        # An archive that the known key did not sign is refused
+        sudo cp /usr/share/futrou/keys/bun.gpg /usr/share/futrou/keys/go.gpg
+        ! gvm install go1.25.0
+        [[ "$(gvm current)" == "$go_default" ]]
+        ! gvm list | grep -q 1.25.0
+
+        rbenv install --list | grep -qx "$(rbenv version)"
+        cd /tmp && rbenv local "$(rbenv version)" && ruby -e "puts 1" && gem --version >/dev/null
+    '
+}
+
+test_server() {
+    local image="$REGISTRY_URL/$SERVERLET_IMAGE_NAME:${VERSION}-${ARCH}"
+    echo "Testing $image"
+    test_system "$image" "$SERVERLET_IMAGE_NAME:$VERSION"
+    boot "$image"
+    docker exec "$CONTAINER" bash -c '[[ "$(cat /proc/1/comm)" == systemd ]] && journalctl -n 1 >/dev/null'
+    remove
+}
+
+test_desktop() {
+    local image="$REGISTRY_URL/$SERVERLET_IMAGE_NAME:${VERSION}-desktop-${ARCH}"
+    echo "Testing $image"
+    test_system "$image" "$SERVERLET_IMAGE_NAME:$VERSION-desktop"
+    boot "$image"
+    docker exec "$CONTAINER" bash -c '
+        set -euo pipefail
+        systemctl is-enabled --quiet futrou-desktop
+        command -v Xorg startxfce4 xinit >/dev/null
+        [[ -s /usr/share/backgrounds/futrou.png ]]
+        grep -q futrou.png /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
+        firefox --version
+    '
+    remove
+
+    [[ -n "${NASUA_RUNTIME:-}" ]] || return 0
+    CONTAINER="$(docker run -d --runtime "$NASUA_RUNTIME" "$image")"
+    local process
+    for process in Xorg xfce4-session xfwm4 xfce4-panel xfdesktop; do
+        for _ in $(seq 60); do
+            docker exec "$CONTAINER" pgrep -x "$process" >/dev/null 2>&1 && break
+            sleep 1
+        done
+        if ! docker exec "$CONTAINER" pgrep -x "$process" >/dev/null; then
+            echo "Not running: $process" >&2
+            docker exec "$CONTAINER" journalctl -u futrou-desktop --no-pager >&2 || true
+            exit 1
+        fi
+    done
+    remove
+}
+
+case "$VARIANT" in
+    all) test_server; test_desktop ;;
+    server) test_server ;;
+    desktop) test_desktop ;;
+    *) echo "Usage: $0 [server|desktop|all] [version]" >&2; exit 64 ;;
+esac

@@ -1,0 +1,15 @@
+[Unit]
+Description=Xfce desktop on the screen
+# Without a screen the image runs as a normal server
+ConditionPathExists=/dev/fb0
+After=dbus.service systemd-user-sessions.service
+
+[Service]
+ExecStartPre=/usr/bin/install -d -m 700 -o serverlet -g serverlet /run/user/1000
+ExecStart=/usr/bin/xinit /usr/local/bin/futrou-session -- /usr/bin/Xorg :0 -sharevts -noreset -s 0 -dpms vt1
+# Logging out starts a fresh session
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

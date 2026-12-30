@@ -1,0 +1,128 @@
+#!/bin/bash
+# Futrou - Go Version Manager
+# Installs Go versions from go.dev and switches between them, with the commands of gvm.
+# Downloads are HTTPS only; every archive must be signed by Google's package signing key.
+
+set -euo pipefail
+
+ROOT="${GVM_ROOT:-/opt/gvm}"
+VERSIONS="$ROOT/versions"
+KEY=/usr/share/futrou/keys/go.gpg
+
+die() { echo "${0##*/}: $*" >&2; exit 1; }
+
+# HTTPS only, also after redirects
+https() { curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "$@"; }
+fetch() { https "$1" -o "$2" || die "download failed: $1"; }
+
+# A scratch folder on the same file system as the versions, removed on exit
+scratch() {
+    mkdir -p "$VERSIONS"
+    TMP="$(mktemp -d "$ROOT/.download.XXXXXX")"
+    trap 'rm -rf "$TMP"' EXIT
+}
+
+# Names from the command line become folder names
+check_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "not a version: ${1:-(none)}"; }
+
+arch() {
+    case "$(uname -m)" in
+        x86_64) echo amd64 ;;
+        aarch64|arm64) echo arm64 ;;
+        *) die "unsupported architecture $(uname -m)" ;;
+    esac
+}
+
+# The signature must be of the project's key that the image ships (gpgv trusts nothing else)
+signed() { gpgv --keyring "$KEY" "$@" 2>/dev/null || die "bad signature, nothing was installed"; }
+
+installed() {
+    [[ -d "$VERSIONS" ]] || return 0
+    find "$VERSIONS" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V
+}
+
+# The newest installed version that is $1 or starts with "$1."
+match() {
+    local found
+    found="$(installed | awk -v p="$1" '$0 == p || index($0, p ".") == 1' | tail -1)"
+    [[ -n "$found" ]] || die "Go $1 is not installed"
+    echo "$found"
+}
+
+# $ROOT/current links the version in use and is in PATH, so a switch applies to every shell at once
+current() { [[ -L "$ROOT/current" ]] && basename "$(readlink "$ROOT/current")"; }
+use() { ln -sfn "versions/$1" "$ROOT/current"; }
+
+list() {
+    local name now
+    now="$(current || true)"
+    for name in $(installed); do
+        if [[ "$name" == "$now" ]]; then echo "-> $name"; else echo "   $name"; fi
+    done
+}
+
+remove() {
+    [[ "$(readlink "$ROOT/current")" != "versions/$1" ]] || rm "$ROOT/current"
+    rm -rf "${VERSIONS:?}/$1"
+    echo "Uninstalled Go $1"
+}
+
+MIRROR=https://go.dev/dl
+
+usage() {
+    cat <<'USAGE'
+Futrou - Go Version Manager
+
+Usage: go-vm <command> (also installed as gvm) [version]
+  install <version|latest> [-B]  download the newest release matching 1.27 or go1.27.4 and use it
+  uninstall <go1.x.y>            remove a version
+  use <go1.x.y> [--default]      use a version
+  list                           list installed versions
+  listall                        list versions that can be installed
+  current                        print the version in use
+  version                        print the version of gvm
+USAGE
+}
+
+# Versions are named go1.x.y; "1.x.y" means the same
+named() { check_name "$1"; echo "go${1#go}"; }
+
+releases() { fetch "$MIRROR/?mode=json&include=all" "$TMP/releases.json"; }
+
+install() {
+    local spec="${1:?gvm install <version|latest>}" version file
+    scratch
+    releases
+    # "1.27" means the newest 1.27 release, "1.27.4" itself
+    [[ "$spec" == latest ]] || spec="$(named "$spec")"
+    version="$(jq -r '.[] | select(.stable) | .version' "$TMP/releases.json" \
+        | awk -v p="$spec" 'p == "latest" || $0 == p || index($0, p ".") == 1' | sort -V | tail -1)"
+    [[ -n "$version" ]] || die "Go has no version $1"
+    if [[ ! -d "$VERSIONS/$version" ]]; then
+        file="$version.linux-$(arch).tar.gz"
+        echo "Downloading $version"
+        fetch "https://dl.google.com/go/$file" "$TMP/$file"
+        fetch "https://dl.google.com/go/$file.asc" "$TMP/$file.asc"
+        signed "$TMP/$file.asc" "$TMP/$file"
+        tar -xzf "$TMP/$file" -C "$TMP" --no-same-owner
+        [[ "$(head -1 "$TMP/go/VERSION")" == "$version" ]] || die "the download is not $version"
+        mv "$TMP/go" "$VERSIONS/$version"
+    fi
+    use "$version"
+    echo "Now using $version"
+}
+
+command="${1:-help}"
+shift || true
+case "$command" in
+    install) install "${1:-}" ;;
+    uninstall) version="$(named "${1:?gvm uninstall <version>}")"; version="$(match "$version")"; remove "$version" ;;
+    use) version="$(named "${1:?gvm use <version>}")"; version="$(match "$version")"; use "$version"
+        echo "Now using version $version" ;;
+    list|ls) list ;;
+    listall|ls-remote) scratch; releases; jq -r '.[].version' "$TMP/releases.json" | sort -V ;;
+    current) current || echo none ;;
+    version|--version) echo "Futrou gvm 1.0.0" ;;
+    help|--help|-h) usage ;;
+    *) usage >&2; exit 64 ;;
+esac

@@ -1,6 +1,6 @@
 SCRIPTS_DIR := ./scripts
 
-.PHONY: build publish test test-full test-min
+.PHONY: build publish test test-server test-desktop
 
 build:
 	@$(SCRIPTS_DIR)/build.sh
@@ -11,8 +11,8 @@ publish: build
 test:
 	@$(SCRIPTS_DIR)/test.sh
 
-test-full:
-	@$(SCRIPTS_DIR)/test.sh full
+test-server:
+	@$(SCRIPTS_DIR)/test.sh server
 
-test-min:
-	@$(SCRIPTS_DIR)/test.sh min
+test-desktop:
+	@$(SCRIPTS_DIR)/test.sh desktop

@@ -1,0 +1,162 @@
+#!/bin/bash
+# Futrou - Bun Version Manager
+# Installs Bun versions from Bun's releases and switches between them, with the commands of nvm.
+# Downloads are HTTPS only; the checksum list of a release must be signed by Bun's release key.
+
+set -euo pipefail
+
+ROOT="${BVM_DIR:-/opt/bvm}"
+VERSIONS="$ROOT/versions"
+KEY=/usr/share/futrou/keys/bun.gpg
+
+die() { echo "${0##*/}: $*" >&2; exit 1; }
+
+# HTTPS only, also after redirects
+https() { curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "$@"; }
+fetch() { https "$1" -o "$2" || die "download failed: $1"; }
+
+# A scratch folder on the same file system as the versions, removed on exit
+scratch() {
+    mkdir -p "$VERSIONS"
+    TMP="$(mktemp -d "$ROOT/.download.XXXXXX")"
+    trap 'rm -rf "$TMP"' EXIT
+}
+
+# Names from the command line become folder names
+check_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "not a version: ${1:-(none)}"; }
+
+arch() {
+    case "$(uname -m)" in
+        x86_64) echo amd64 ;;
+        aarch64|arm64) echo arm64 ;;
+        *) die "unsupported architecture $(uname -m)" ;;
+    esac
+}
+
+checksum() { echo "$2  $1" | sha256sum --check --status || die "checksum of ${1##*/} does not match"; }
+
+# The signature must be of the project's key that the image ships (gpgv trusts nothing else)
+signed() { gpgv --keyring "$KEY" "$@" 2>/dev/null || die "bad signature, nothing was installed"; }
+
+installed() {
+    [[ -d "$VERSIONS" ]] || return 0
+    find "$VERSIONS" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V
+}
+
+# The newest installed version that is $1 or starts with "$1."
+match() {
+    local found
+    found="$(installed | awk -v p="$1" '$0 == p || index($0, p ".") == 1' | tail -1)"
+    [[ -n "$found" ]] || die "Bun $1 is not installed"
+    echo "$found"
+}
+
+# $ROOT/current links the version in use and is in PATH, so a switch applies to every shell at once
+current() { [[ -L "$ROOT/current" ]] && basename "$(readlink "$ROOT/current")"; }
+use() { ln -sfn "versions/$1" "$ROOT/current"; }
+
+list() {
+    local name now
+    now="$(current || true)"
+    for name in $(installed); do
+        if [[ "$name" == "$now" ]]; then echo "-> $name"; else echo "   $name"; fi
+    done
+}
+
+remove() {
+    [[ "$(readlink "$ROOT/current")" != "versions/$1" ]] || rm "$ROOT/current"
+    rm -rf "${VERSIONS:?}/$1"
+    echo "Uninstalled Bun $1"
+}
+
+RELEASES=https://github.com/oven-sh/bun/releases
+
+usage() {
+    cat <<'USAGE'
+Futrou - Bun Version Manager
+
+Usage: bun-vm <command> (also installed as bvm) [version]
+  install <version|latest>       download the newest release matching 1, 1.4 or 1.4.5 and use it
+  uninstall <version>            remove a version
+  use <version>                  use a version
+  alias default <version>        the same as use
+  ls                             list installed versions
+  ls-remote                      list versions that can be installed
+  current                        print the version in use
+  which [version]                print the path of a version's bun
+  run <version> [args]           run bun of a version
+  exec <version> <command>       run a command with a version
+  --version                      print the version of bvm
+USAGE
+}
+
+# "1.2.3", "v1.2.3" and "bun-v1.2.3" name the same version
+plain() { local v="${1#bun-}"; echo "${v#v}"; }
+
+local_version() {
+    case "${1:-}" in
+        ''|default|current) current || die "no version in use" ;;
+        *) check_name "$1"; match "v$(plain "$1")" ;;
+    esac
+}
+
+# Released versions, oldest first
+releases() {
+    git ls-remote --tags --refs https://github.com/oven-sh/bun 'bun-v*' \
+        | sed -n 's#.*refs/tags/bun-v\([0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | sort -V
+}
+
+install() {
+    local version="${1:?bvm install <version|latest>}" platform asset url
+    [[ "$version" == latest ]] || { check_name "$version"; version="$(plain "$version")"; }
+    # "1" and "1.4" mean the newest release that starts so, "1.4.5" itself
+    version="$(releases | awk -v p="$version" 'p == "latest" || $0 == p || index($0, p ".") == 1' | tail -1)"
+    [[ -n "$version" ]] || die "Bun has no version $1"
+    if [[ ! -d "$VERSIONS/v$version" ]]; then
+        platform="$(arch)"
+        if [[ "$platform" == arm64 ]]; then
+            asset=bun-linux-aarch64
+        else
+            asset=bun-linux-x64
+            grep -q avx2 /proc/cpuinfo || asset=bun-linux-x64-baseline
+        fi
+        scratch
+        url="$RELEASES/download/bun-v$version"
+        echo "Downloading Bun $version"
+        fetch "$url/$asset.zip" "$TMP/$asset.zip"
+        fetch "$url/SHASUMS256.txt.asc" "$TMP/SHASUMS256.txt.asc"
+        signed --output "$TMP/SHASUMS256.txt" "$TMP/SHASUMS256.txt.asc"
+        checksum "$TMP/$asset.zip" "$(awk -v f="$asset.zip" '$2 == f {print $1}' "$TMP/SHASUMS256.txt")"
+        unzip -q "$TMP/$asset.zip" -d "$TMP"
+        mkdir -p "$TMP/bun/bin"
+        mv "$TMP/$asset/bun" "$TMP/bun/bin/bun"
+        chmod 755 "$TMP/bun/bin/bun"
+        ln -s bun "$TMP/bun/bin/bunx"
+        # The signed list names no version, so the program itself has to
+        [[ "$("$TMP/bun/bin/bun" --version)" == "$version" ]] || die "the download is not Bun $version"
+        mv "$TMP/bun" "$VERSIONS/v$version"
+    fi
+    use "v$version"
+    echo "Now using Bun $version"
+}
+
+command="${1:-help}"
+shift || true
+case "$command" in
+    install|i) install "${1:-}" ;;
+    uninstall) version="$(local_version "${1:?bvm uninstall <version>}")"; remove "$version" ;;
+    use) version="$(local_version "${1:-}")"; use "$version"; echo "Now using Bun ${version#v}" ;;
+    alias) [[ "${1:-}" == default ]] || die "only the default alias is supported"
+        version="$(local_version "${2:?bvm alias default <version>}")"; use "$version"; echo "default -> $version" ;;
+    ls|list) list ;;
+    ls-remote) releases | sed 's/^/v/' ;;
+    current) current || echo none ;;
+    which) version="$(local_version "${1:-}")"; echo "$VERSIONS/$version/bin/bun" ;;
+    run) version="$(local_version "${1:?bvm run <version>}")"; shift
+        PATH="$VERSIONS/$version/bin:$PATH" exec "$VERSIONS/$version/bin/bun" "$@" ;;
+    exec) version="$(local_version "${1:?bvm exec <version> <command>}")"; shift
+        PATH="$VERSIONS/$version/bin:$PATH" exec "$@" ;;
+    --version|-v) echo "Futrou bvm 1.0.0" ;;
+    help|--help|-h) usage ;;
+    *) usage >&2; exit 64 ;;
+esac

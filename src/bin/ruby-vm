@@ -1,0 +1,165 @@
+#!/bin/bash
+# Futrou - Ruby Version Manager
+# Builds Ruby versions from ruby-lang.org sources and switches between them, with the commands of rbenv.
+# Downloads are HTTPS only and checked against the SHA-256 that ruby-lang.org publishes (it signs nothing).
+
+set -euo pipefail
+
+ROOT="${RBENV_ROOT:-/opt/rbenv}"
+VERSIONS="$ROOT/versions"
+
+die() { echo "${0##*/}: $*" >&2; exit 1; }
+
+# HTTPS only, also after redirects
+https() { curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "$@"; }
+fetch() { https "$1" -o "$2" || die "download failed: $1"; }
+
+# A scratch folder on the same file system as the versions, removed on exit
+scratch() {
+    mkdir -p "$VERSIONS"
+    TMP="$(mktemp -d "$ROOT/.download.XXXXXX")"
+    trap 'rm -rf "$TMP"' EXIT
+}
+
+# Names from the command line become folder names
+check_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "not a version: ${1:-(none)}"; }
+
+checksum() { echo "$2  $1" | sha256sum --check --status || die "checksum of ${1##*/} does not match"; }
+
+installed() {
+    [[ -d "$VERSIONS" ]] || return 0
+    find "$VERSIONS" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V
+}
+
+# The newest installed version that is $1 or starts with "$1."
+match() {
+    local found
+    found="$(installed | awk -v p="$1" '$0 == p || index($0, p ".") == 1' | tail -1)"
+    [[ -n "$found" ]] || die "Ruby $1 is not installed"
+    echo "$found"
+}
+
+remove() {
+    [[ "$(readlink "$ROOT/current")" != "versions/$1" ]] || rm "$ROOT/current"
+    rm -rf "${VERSIONS:?}/$1"
+    echo "Uninstalled Ruby $1"
+}
+
+MIRROR=https://cache.ruby-lang.org/pub/ruby
+
+usage() {
+    cat <<'USAGE'
+Futrou - Ruby Version Manager
+
+Usage: ruby-vm <command> (also installed as rbenv) [version]
+  install <version|latest>       build the newest release matching 4, 4.0 or 4.0.10
+  install --list                 list versions that can be installed
+  uninstall <version>            remove a version
+  global [version]               set or print the version used everywhere
+  local [version]                set or print the version of this folder (.ruby-version)
+  version                        print the version in use
+  versions                       list installed versions
+  which <command>                print the path of a command of the version in use
+  exec <command>                 run a command with the version in use
+  rehash                         make commands of newly installed gems available
+  --version                      print the version of rbenv
+USAGE
+}
+
+# As in rbenv: RBENV_VERSION, else .ruby-version here or above, else the global version
+version_name() {
+    local dir="$PWD"
+    if [[ -n "${RBENV_VERSION:-}" ]]; then echo "$RBENV_VERSION"; return; fi
+    while [[ -n "$dir" ]]; do
+        if [[ -f "$dir/.ruby-version" ]]; then tr -d '[:space:]' < "$dir/.ruby-version"; return; fi
+        dir="${dir%/*}"
+    done
+    [[ -f "$ROOT/version" ]] || die "no Ruby version set (rbenv global <version>)"
+    cat "$ROOT/version"
+}
+
+selected() { local v; v="$(version_name)"; check_name "$v"; match "$v"; }
+
+# A shim per command of every version; it runs the command of the version that applies where it is called
+rehash() {
+    local command
+    mkdir -p "$ROOT/shims"
+    rm -f "$ROOT/shims"/*
+    for command in "$VERSIONS"/*/bin/*; do
+        [[ -x "$command" ]] || continue
+        printf '#!/bin/sh\nexec /bin/ruby-vm exec "${0##*/}" "$@"\n' > "$ROOT/shims/${command##*/}"
+        chmod 755 "$ROOT/shims/${command##*/}"
+    done
+}
+
+releases() {
+    fetch "$MIRROR/index.txt" "$TMP/index.txt"
+}
+
+# Released versions, oldest first
+stable() {
+    awk '$2 ~ /\.tar\.gz$/ && $1 ~ /^ruby-[0-9]+\.[0-9]+\.[0-9]+$/ {sub("ruby-", "", $1); print $1}' "$TMP/index.txt" | sort -V
+}
+
+build_tools() {
+    [[ -f /var/lib/futrou-build-deps ]] && return
+    echo "Installing the compilers and headers that building Ruby needs"
+    sudo /opt/futrou/install/build-deps.sh >/dev/null
+}
+
+install() {
+    local version="${1:?rbenv install <version>}" url sum
+    scratch
+    releases
+    check_name "$version"
+    # "4.0" means the newest 4.0 release, "4.0.10" itself
+    version="$(stable | awk -v p="$version" 'p == "latest" || $0 == p || index($0, p ".") == 1' | tail -1)"
+    [[ -n "$version" ]] || die "Ruby has no version $1 (rbenv install --list)"
+    read -r url sum < <(awk -v n="ruby-$version" '$1 == n && $2 ~ /\.tar\.gz$/ {print $2, $4}' "$TMP/index.txt") \
+        || die "Ruby has no version $version (rbenv install --list)"
+    if [[ ! -d "$VERSIONS/$version" ]]; then
+        build_tools
+        echo "Downloading Ruby $version"
+        fetch "$MIRROR/${url#*/pub/ruby/}" "$TMP/ruby.tar.gz"
+        checksum "$TMP/ruby.tar.gz" "$sum"
+        mkdir "$TMP/source"
+        tar -xzf "$TMP/ruby.tar.gz" -C "$TMP/source" --strip-components=1 --no-same-owner
+        echo "Building Ruby $version, this takes a few minutes"
+        (cd "$TMP/source" && ./configure --prefix="$VERSIONS/$version" --disable-install-doc && make -j"$(nproc)" && make install) \
+            > "$TMP/build.log" 2>&1 || { tail -30 "$TMP/build.log" >&2; rm -rf "${VERSIONS:?}/$version"; die "build failed"; }
+    fi
+    [[ -f "$ROOT/version" ]] || echo "$version" > "$ROOT/version"
+    rehash
+    echo "Installed Ruby $version"
+}
+
+command="${1:-help}"
+shift || true
+case "$command" in
+    install)
+        if [[ "${1:-}" == --list || "${1:-}" == -l ]]; then
+            scratch; releases; stable
+        else
+            install "${1:-}"
+        fi ;;
+    uninstall) check_name "${1:?rbenv uninstall <version>}"; version="$(match "$1")"; remove "$version"; rehash ;;
+    global)
+        if [[ -n "${1:-}" ]]; then check_name "$1"; match "$1" > "$ROOT/version"; else cat "$ROOT/version"; fi ;;
+    local)
+        if [[ -n "${1:-}" ]]; then check_name "$1"; match "$1" > .ruby-version; else cat .ruby-version; fi ;;
+    version|version-name) selected ;;
+    versions)
+        now="$(selected 2>/dev/null || true)"
+        for name in $(installed); do
+            if [[ "$name" == "$now" ]]; then echo "* $name"; else echo "  $name"; fi
+        done ;;
+    which) version="$(selected)"; [[ -x "$VERSIONS/$version/bin/${1:?}" ]] || die "$1: command not found"
+        echo "$VERSIONS/$version/bin/$1" ;;
+    exec) version="$(selected)"; name="${1:?rbenv exec <command>}"; shift
+        [[ -x "$VERSIONS/$version/bin/$name" ]] || die "$name: command not found in Ruby $version"
+        PATH="$VERSIONS/$version/bin:$PATH" exec "$VERSIONS/$version/bin/$name" "$@" ;;
+    rehash) rehash ;;
+    --version|-v) echo "Futrou rbenv 1.0.0" ;;
+    help|--help|-h) usage ;;
+    *) usage >&2; exit 64 ;;
+esac

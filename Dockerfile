@@ -1,4 +1,9 @@
-FROM ubuntu:26.04 AS futrou-cli
+# src/ mirrors the file system of the image: files are copied to the same path, and the scripts in
+# /opt/futrou/install do the installing.
+# Every ARG comes from .env (scripts/build.sh passes them), there are no defaults here
+ARG UBUNTU_VERSION
+
+FROM ubuntu:${UBUNTU_VERSION} AS futrou-cli
 
 ENV DEBIAN_FRONTEND=noninteractive \
     FUTROU_INSTALL=/out
@@ -13,118 +18,64 @@ RUN curl --fail --location --silent --show-error https://futrou.com/install.sh \
     && test -x /out/bin/futrou \
     && rm -rf /var/log/* /tmp/* /var/tmp/* /root/.bash_history
 
-FROM ubuntu:26.04 AS runtimes
+FROM ubuntu:${UBUNTU_VERSION} AS base
+
+COPY src/opt/futrou/install/packages.sh /opt/futrou/install/
+RUN /opt/futrou/install/packages.sh
+
+FROM base AS runtimes
 
 ARG NODE_VERSION
-ARG NVM_VERSION
 ARG BUN_VERSION
 ARG RUBY_VERSION
 ARG GO_VERSION
-ARG TARGETARCH
+ARG PYTHON_VERSION
 
-ENV DEBIAN_FRONTEND=noninteractive \
-    NVM_DIR=/opt/nvm \
-    BUN_INSTALL=/opt/bun \
-    RUBY_ROOT=/opt/rubies
+# The image's own version managers download each runtime from its project and verify it
+COPY src/bin/ /bin/
+COPY src/usr/share/futrou/keys/ /usr/share/futrou/keys/
+COPY src/opt/futrou/install/build-deps.sh /opt/futrou/install/
+RUN /opt/futrou/install/build-deps.sh
+# Each variable may list several versions, "26,24": all are installed and the first is the default
+RUN for v in $(echo "$NODE_VERSION" | tr , ' '); do node-vm install "$v" || exit 1; done && node-vm use "${NODE_VERSION%%,*}"
+RUN for v in $(echo "$BUN_VERSION" | tr , ' '); do bun-vm install "$v" || exit 1; done && bun-vm use "${BUN_VERSION%%,*}" \
+    && mkdir -p /opt/bun/bin
+RUN for v in $(echo "$RUBY_VERSION" | tr , ' '); do RUBY_CONFIGURE_OPTS=--disable-install-doc ruby-vm install "$v" || exit 1; done \
+    && ruby-vm global "${RUBY_VERSION%%,*}" && ruby-vm rehash
+RUN for v in $(echo "$GO_VERSION" | tr , ' '); do go-vm install "$v" || exit 1; done && go-vm use "${GO_VERSION%%,*}"
+RUN for v in $(echo "$PYTHON_VERSION" | tr , ' '); do python-vm install "$v" || exit 1; done && python-vm use "${PYTHON_VERSION%%,*}"
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        autoconf \
-        bison \
-        build-essential \
-        ca-certificates \
-        curl \
-        git \
-        jq \
-        libdb-dev \
-        libffi-dev \
-        libgmp-dev \
-        libgdbm-compat-dev \
-        libgdbm-dev \
-        libncurses-dev \
-        libreadline-dev \
-        libssl-dev \
-        libyaml-dev \
-        unzip \
-        zlib1g-dev \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/* /tmp/* /var/tmp/* /root/.bash_history
+FROM base AS server
 
-COPY src/langs/ /tmp/langs/
-RUN /tmp/langs/install.sh node
-RUN /tmp/langs/install.sh bun
-RUN /tmp/langs/install.sh ruby
-RUN /tmp/langs/install.sh go
-RUN rm -rf /tmp/langs /tmp/* /var/tmp/* /root/.bash_history /root/.cache /var/log/*
+ARG SERVERLET_IMAGE_NAME
+ARG SERVERLET_IMAGE_VERSION
 
-FROM ubuntu:26.04 AS full
-
-ARG IMAGE_VERSION=26.04
-ARG NODE_VERSION
-ARG RUBY_VERSION
-
-ARG DEBIAN_FRONTEND=noninteractive
-ENV DEBIAN_FRONTEND=${DEBIAN_FRONTEND} \
-    LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8 \
-    TZ=Etc/UTC
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        bash \
-        ca-certificates \
-        curl \
-        dnsutils \
-        git \
-        iproute2 \
-        iputils-ping \
-        jq \
-        libatomic1 \
-        libdb5.3t64 \
-        libffi8 \
-        libgmp10 \
-        libgdbm-compat4t64 \
-        libgdbm6t64 \
-        libncurses6 \
-        libreadline8t64 \
-        libssl3t64 \
-        libstdc++6 \
-        libyaml-0-2 \
-        locales \
-        netcat-openbsd \
-        procps \
-        systemd \
-        systemd-sysv \
-        tzdata \
-        wget \
-        xz-utils \
-        zip \
-        unzip \
-        zlib1g \
-    && locale-gen en_US.UTF-8 \
-    && sed -i "s|^PRETTY_NAME=.*|PRETTY_NAME=\"Futrou Serverlet/Ubuntu ${IMAGE_VERSION}\"|" /etc/os-release \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/* /tmp/* /var/tmp/* /root/.bash_history /home/*/.bash_history
+# Owned by the serverlet user, so it can install more versions without sudo
+COPY --from=runtimes --chown=1000:1000 /opt/nvm /opt/nvm
+COPY --from=runtimes --chown=1000:1000 /opt/bvm /opt/bvm
+COPY --from=runtimes --chown=1000:1000 /opt/bun /opt/bun
+COPY --from=runtimes --chown=1000:1000 /opt/rbenv /opt/rbenv
+COPY --from=runtimes --chown=1000:1000 /opt/gvm /opt/gvm
+COPY --from=runtimes --chown=1000:1000 /opt/pvm /opt/pvm
+COPY --from=futrou-cli /out/bin/futrou /bin/futrou
+# Everything of src/, then one step that sets the system up, fixes owners and modes and drops the desktop files
+# /bin is a link in Ubuntu, which a copied folder cannot replace, so src/bin is copied on its own
+COPY --exclude=bin src/ /
+COPY src/bin/ /bin/
+ENV SERVERLET_IMAGE_VERSION="${SERVERLET_IMAGE_VERSION}" \
+    SERVERLET_IMAGE="${SERVERLET_IMAGE_NAME}:${SERVERLET_IMAGE_VERSION}"
+RUN /opt/futrou/install/system.sh
 
 ENV LANG=en_US.UTF-8 \
     LANGUAGE=en_US:en \
     LC_ALL=en_US.UTF-8 \
-    HISTFILE=/dev/null
-
-COPY --from=runtimes /opt/nvm /opt/nvm
-COPY --from=runtimes /opt/bun /opt/bun
-COPY --from=runtimes /opt/rubies /opt/rubies
-COPY --from=runtimes /opt/go /opt/go
-COPY --from=runtimes /etc/profile.d/nvm.sh /etc/profile.d/nvm.sh
-COPY --from=futrou-cli /out/bin/futrou /bin/futrou
-ENV NVM_DIR=/opt/nvm \
+    TZ=Etc/UTC \
+    HISTFILE=/dev/null \
     BUN_INSTALL=/opt/bun \
     GOPATH=/srv/go \
-    PATH=/opt/nvm/versions/node/v${NODE_VERSION}/bin:/opt/bun/bin:/opt/rubies/${RUBY_VERSION}/bin:/opt/go/bin:${PATH}
-WORKDIR /srv
-COPY src/systemd/journald.conf /etc/systemd/journald.conf.d/container.conf
-COPY src/systemd/system.conf /etc/systemd/system.conf.d/container.conf
-ENV container=docker \
+    PATH=/opt/nvm/current/bin:/opt/bvm/current/bin:/opt/bun/bin:/opt/rbenv/shims:/opt/gvm/current/bin:/opt/pvm/current/bin:${PATH} \
     SYSTEMD_LOG_LEVEL=warning
+WORKDIR /srv
 STOPSIGNAL SIGRTMIN+3
+# systemd runs as root; log in as the serverlet user
 CMD ["/sbin/init"]

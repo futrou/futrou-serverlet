@@ -1,0 +1,181 @@
+#!/bin/bash
+# Futrou - Python Version Manager
+# Builds Python versions from python.org sources and switches between them, with the commands of nvm.
+# Downloads are HTTPS only; every release must carry the Sigstore signature of its release manager.
+set -euo pipefail
+
+ROOT="${PVM_DIR:-/opt/pvm}"
+VERSIONS="$ROOT/versions"
+
+die() { echo "${0##*/}: $*" >&2; exit 1; }
+
+# HTTPS only, also after redirects
+https() { curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "$@"; }
+fetch() { https "$1" -o "$2" || die "download failed: $1"; }
+
+# A scratch folder on the same file system as the versions, removed on exit
+scratch() {
+    mkdir -p "$VERSIONS"
+    TMP="$(mktemp -d "$ROOT/.download.XXXXXX")"
+    trap 'rm -rf "$TMP"' EXIT
+}
+
+# Names from the command line become folder names
+check_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "not a version: ${1:-(none)}"; }
+
+arch() {
+    case "$(uname -m)" in
+        x86_64) echo amd64 ;;
+        aarch64|arm64) echo arm64 ;;
+        *) die "unsupported architecture $(uname -m)" ;;
+    esac
+}
+
+checksum() { echo "$2  $1" | sha256sum --check --status || die "checksum of ${1##*/} does not match"; }
+
+# The signature must be of the project's key that the image ships (gpgv trusts nothing else)
+signed() { gpgv --keyring "$KEY" "$@" 2>/dev/null || die "bad signature, nothing was installed"; }
+
+installed() {
+    [[ -d "$VERSIONS" ]] || return 0
+    find "$VERSIONS" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V
+}
+
+# The newest installed version that is $1 or starts with "$1."
+match() {
+    local found
+    found="$(installed | awk -v p="$1" '$0 == p || index($0, p ".") == 1' | tail -1)"
+    [[ -n "$found" ]] || die "Python $1 is not installed"
+    echo "$found"
+}
+
+# $ROOT/current links the version in use and is in PATH, so a switch applies to every shell at once
+current() { [[ -L "$ROOT/current" ]] && basename "$(readlink "$ROOT/current")"; }
+use() { ln -sfn "versions/$1" "$ROOT/current"; }
+
+list() {
+    local name now
+    now="$(current || true)"
+    for name in $(installed); do
+        if [[ "$name" == "$now" ]]; then echo "-> $name"; else echo "   $name"; fi
+    done
+}
+
+remove() {
+    [[ "$(readlink "$ROOT/current")" != "versions/$1" ]] || rm "$ROOT/current"
+    rm -rf "${VERSIONS:?}/$1"
+    echo "Uninstalled Python $1"
+}
+
+
+build_tools() {
+    [[ -f /var/lib/futrou-build-deps ]] && return
+    echo "Installing the compilers and headers that building Python needs"
+    sudo /opt/futrou/install/build-deps.sh >/dev/null
+}
+
+# configure, make, make install into the final folder; a failed build leaves nothing behind
+build() {
+    local version="${1:?}"; shift
+    echo "Building Python $version, this takes a few minutes"
+    (cd "$TMP/source" && ./configure --prefix="$VERSIONS/$version" "$@" && make -j"$(nproc)" && make install) \
+        > "$TMP/build.log" 2>&1 || { tail -30 "$TMP/build.log" >&2; rm -rf "${VERSIONS:?}/${version:?}"; die "build failed"; }
+}
+
+unpack() {
+    mkdir "$TMP/source"
+    tar -xJf "$1" -C "$TMP/source" --strip-components=1 --no-same-owner
+}
+
+usage() {
+    cat <<'USAGE'
+Futrou - Python Version Manager
+
+Usage: python-vm <command> (also installed as pvm)
+  install <version|latest>       build a version from python.org sources
+  uninstall <version>            remove a version
+  use <version>                  use a version (also: global, alias default)
+  ls                             list installed versions
+  ls-remote                      list versions that can be installed
+  current                        print the version in use
+  which [version]                print the path of a version's python
+  run <version> [args]           run Python of a version
+  exec <version> <command>       run a command with a version
+  --version                      print the version of python-vm
+USAGE
+}
+
+SOURCES=https://www.python.org/ftp/python
+
+# Released versions of Python 3, oldest first
+releases() {
+    fetch "https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false" "$TMP/releases.json"
+    jq -r '.[].name | select(test("^Python 3\\.[0-9]+\\.[0-9]+$")) | ltrimstr("Python ")' "$TMP/releases.json" | sort -V
+}
+
+# Who signs each release series: https://www.python.org/downloads/metadata/sigstore/
+signer() {
+    case "$1" in
+        3.8.*|3.9.*) echo "lukasz@langa.pl https://github.com/login/oauth" ;;
+        3.10.*|3.11.*) echo "pablogsal@python.org https://accounts.google.com" ;;
+        3.12.*|3.13.*) echo "thomas@python.org https://accounts.google.com" ;;
+        3.14.*|3.15.*) echo "hugo@python.org https://github.com/login/oauth" ;;
+        3.16.*|3.17.*) echo "savannah@python.org https://github.com/login/oauth" ;;
+        *) die "no known signer for Python $1, not installing it unverified" ;;
+    esac
+}
+
+install() {
+    local spec="${1:?pvm install <version|latest>}" version file signer identity issuer
+    scratch
+    [[ "$spec" == latest ]] || check_name "$spec"
+    # "3" and "3.14" mean the newest release that starts so, "3.14.2" itself
+    version="$(releases | awk -v p="$spec" 'p == "latest" || $0 == p || index($0, p ".") == 1' | tail -1)"
+    [[ -n "$version" ]] || die "Python has no version $spec"
+    if [[ ! -d "$VERSIONS/$version" ]]; then
+        signer="$(signer "$version")"
+        read -r identity issuer <<< "$signer"
+        build_tools
+        file="Python-$version.tar.xz"
+        echo "Downloading Python $version"
+        fetch "$SOURCES/$version/$file" "$TMP/$file"
+        fetch "$SOURCES/$version/$file.sigstore" "$TMP/$file.sigstore"
+        cosign verify-blob --new-bundle-format --bundle "$TMP/$file.sigstore" --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$issuer" "$TMP/$file" >/dev/null 2>&1 || die "bad signature, nothing was installed"
+        unpack "$TMP/$file"
+        build "$version" --with-ensurepip=install
+        ln -sf python3 "$VERSIONS/$version/bin/python"
+        ln -sf pip3 "$VERSIONS/$version/bin/pip"
+        rm -rf "${VERSIONS:?}/${version:?}"/lib/python3*/test
+    fi
+    [[ -L "$ROOT/current" ]] || use "$version"
+    echo "Installed Python $version"
+}
+
+local_version() {
+    case "${1:-}" in
+        ''|default|current) current || die "no version in use" ;;
+        *) check_name "$1"; match "$1" ;;
+    esac
+}
+
+command="${1:-help}"
+shift || true
+case "$command" in
+    install|i) install "${1:-}" ;;
+    uninstall) version="$(local_version "${1:?pvm uninstall <version>}")"; remove "$version" ;;
+    use|global) version="$(local_version "${1:-}")"; use "$version"; echo "Now using Python $version" ;;
+    alias) [[ "${1:-}" == default ]] || die "only the default alias is supported"
+        version="$(local_version "${2:?pvm alias default <version>}")"; use "$version"; echo "default -> $version" ;;
+    ls|list) list ;;
+    ls-remote) scratch; releases ;;
+    current) current || echo none ;;
+    which) version="$(local_version "${1:-}")"; echo "$VERSIONS/$version/bin/python" ;;
+    run) version="$(local_version "${1:?pvm run <version>}")"; shift
+        PATH="$VERSIONS/$version/bin:$PATH" exec "$VERSIONS/$version/bin/python" "$@" ;;
+    exec) version="$(local_version "${1:?pvm exec <version> <command>}")"; shift
+        PATH="$VERSIONS/$version/bin:$PATH" exec "$@" ;;
+    --version|-v) echo "Futrou python-vm 1.0.0" ;;
+    help|--help|-h) usage ;;
+    *) usage >&2; exit 64 ;;
+esac

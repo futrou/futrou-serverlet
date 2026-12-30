@@ -1,0 +1,9 @@
+# The desktop image is the normal image (Dockerfile) with a desktop on top. It draws on the screen of the
+# Futrou sandbox (/dev/fb0), without a VNC server.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+COPY --exclude=bin src/ /
+COPY src/bin/ /bin/
+ENV SERVERLET_IMAGE="${SERVERLET_IMAGE}-desktop"
+RUN /opt/futrou/install/desktop.sh

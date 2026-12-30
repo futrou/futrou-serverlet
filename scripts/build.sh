@@ -1,5 +1,5 @@
-#!/usr/bin/env bash
-# Usage: build.sh [version] [full|min|all]
+#!/bin/bash
+# Usage: build.sh [version] [server|desktop|all]
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,36 +13,54 @@ case "$CURRENT_ARCH" in
     *) echo "Unsupported architecture: $CURRENT_ARCH" >&2; exit 1 ;;
 esac
 PLATFORM="linux/$CURRENT_ARCH"
-TAG="${1:-$VERSION}"
+TAG="${1:-$SERVERLET_IMAGE_VERSION}"
 VARIANT="${2:-all}"
-IMAGE="$REGISTRY_URL/$NAME"
+IMAGE="$REGISTRY_URL/$SERVERLET_IMAGE_NAME"
 # Links the published package to the repository
 SOURCE_LABEL="org.opencontainers.image.source=https://github.com/futrou/futrou-serverlet"
 
-build_full() {
-    docker build --platform "$PLATFORM" \
-        --build-arg IMAGE_VERSION="$TAG" \
+# With CACHE_REPOSITORY set (CI), layers are read from that registry, and written back when CACHE_WRITE is true
+cache_args() {
+    local target="$1" write="$2" ref
+    CACHE=()
+    [[ -n "${CACHE_REPOSITORY:-}" ]] || return 0
+    ref="$CACHE_REPOSITORY:$target-$CURRENT_ARCH"
+    CACHE=(--cache-from "type=registry,ref=$ref")
+    if [[ "${CACHE_WRITE:-false}" == true && "$write" == true ]]; then
+        CACHE+=(--cache-to "type=registry,ref=$ref,mode=max,image-manifest=true,oci-mediatypes=true")
+    fi
+}
+
+build_server() {
+    # A desktop build only reads this cache: the server build has already written it
+    cache_args server "$([[ "$VARIANT" == desktop ]] && echo false || echo true)"
+    docker build --platform "$PLATFORM" --provenance=false "${CACHE[@]}" \
+        --build-arg UBUNTU_VERSION="$UBUNTU_VERSION" \
+        --build-arg SERVERLET_IMAGE_NAME="$SERVERLET_IMAGE_NAME" \
+        --build-arg SERVERLET_IMAGE_VERSION="$TAG" \
         --build-arg NODE_VERSION="$NODE_VERSION" \
-        --build-arg NVM_VERSION="$NVM_VERSION" \
         --build-arg BUN_VERSION="$BUN_VERSION" \
         --build-arg RUBY_VERSION="$RUBY_VERSION" \
         --build-arg GO_VERSION="$GO_VERSION" \
+        --build-arg PYTHON_VERSION="$PYTHON_VERSION" \
         --label "$SOURCE_LABEL" \
         -t "$IMAGE:$TAG-$CURRENT_ARCH" --progress=plain -f Dockerfile .
     echo "Built $IMAGE:$TAG-$CURRENT_ARCH"
 }
 
-build_min() {
-    docker build --platform "$PLATFORM" \
-        --build-arg IMAGE_VERSION="$TAG" \
+# Needs the normal image, which it builds on
+build_desktop() {
+    cache_args desktop true
+    docker build --platform "$PLATFORM" --provenance=false "${CACHE[@]}" \
+        --build-arg BASE_IMAGE="$IMAGE:$TAG-$CURRENT_ARCH" \
         --label "$SOURCE_LABEL" \
-        -t "$IMAGE:$TAG-min-$CURRENT_ARCH" --progress=plain -f Dockerfile.min .
-    echo "Built $IMAGE:$TAG-min-$CURRENT_ARCH"
+        -t "$IMAGE:$TAG-desktop-$CURRENT_ARCH" --progress=plain -f Dockerfile.desktop .
+    echo "Built $IMAGE:$TAG-desktop-$CURRENT_ARCH"
 }
 
 case "$VARIANT" in
-    all) build_full; build_min ;;
-    full) build_full ;;
-    min) build_min ;;
-    *) echo "Usage: $0 [version] [full|min|all]" >&2; exit 64 ;;
+    all) build_server; build_desktop ;;
+    server) build_server ;;
+    desktop) build_server; build_desktop ;;
+    *) echo "Usage: $0 [version] [server|desktop|all]" >&2; exit 64 ;;
 esac

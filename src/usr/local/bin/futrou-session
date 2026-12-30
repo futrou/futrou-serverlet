@@ -1,0 +1,4 @@
+#!/bin/sh
+# Started by xinit as root: lets the serverlet user draw on the screen and runs Xfce as that user
+xhost +SI:localuser:serverlet >/dev/null
+exec runuser -l serverlet -c 'DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 exec dbus-run-session startxfce4'
