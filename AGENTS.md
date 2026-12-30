@@ -1,4 +1,4 @@
-# Futrou Serverlet Images
+# Futrou Serverlet Image
 
 Ubuntu based container images for Futrou Serverlets: the normal image (`Dockerfile`) and the desktop
 one (`Dockerfile.desktop`), which builds on it. `src/` mirrors the file system of the image, the version

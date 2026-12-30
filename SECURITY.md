@@ -1,4 +1,4 @@
-# Futrou Serverlet Images Security Policy
+# Futrou Serverlet Image Security Policy
 
 ## Reporting a Vulnerability
 

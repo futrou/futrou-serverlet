@@ -1,6 +1,6 @@
-# Contributing to Futrou Serverlet Images
+# Contributing to Futrou Serverlet Image
 
-Thanks for your interest in Futrou Serverlet Images! We decided not to accept pull requests or code from outside collaborators, for security reasons, the time AI-generated code takes to review, and the risk of supply chain attacks.
+Thanks for your interest in Futrou Serverlet Image! We decided not to accept pull requests or code from outside collaborators, for security reasons, the time AI-generated code takes to review, and the risk of supply chain attacks.
 
 ## Found a bug or want a feature?
 
