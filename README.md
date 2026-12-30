@@ -64,7 +64,7 @@ The tracked `.env` file defines `NAME`, `VERSION`, and `REGISTRY_URL`. Update `V
 
 ## Repository mirroring
 
-GitHub (`origin`) and GitLab (`gitlab`) mirror each other: a push of `main` or a tag to one is pushed to the other.
+GitHub (`origin`) and GitLab (`gitlab`) mirror each other:
 
-- `.github/workflows/mirror.yml` mirrors to GitLab and needs the `GITLAB_SSH_KEY` GitHub Actions secret.
-- `.gitlab-ci.yml` mirrors to GitHub and needs the `GITHUB_SSH_KEY` GitLab CI/CD variable.
+- GitLab to GitHub is configured in the GitLab project's repository mirroring settings. There is no `.gitlab-ci.yml`.
+- GitHub to GitLab is done by `.github/workflows/mirror.yml`, which needs the `GITLAB_SSH_KEY` GitHub Actions secret.
