@@ -36,13 +36,13 @@ COPY src/usr/share/futrou/keys/ /usr/share/futrou/keys/
 COPY src/opt/futrou/install/build-deps.sh /opt/futrou/install/
 RUN /opt/futrou/install/build-deps.sh
 # Each variable may list several versions, "26,24": all are installed and the first is the default
-RUN for v in $(echo "$NODE_VERSION" | tr , ' '); do node-vm install "$v" || exit 1; done && node-vm use "${NODE_VERSION%%,*}"
-RUN for v in $(echo "$BUN_VERSION" | tr , ' '); do bun-vm install "$v" || exit 1; done && bun-vm use "${BUN_VERSION%%,*}" \
+RUN for v in $(echo "$NODE_VERSION" | tr , ' '); do node-vm install "$v" || exit 1; done && node-vm global "${NODE_VERSION%%,*}"
+RUN for v in $(echo "$BUN_VERSION" | tr , ' '); do bun-vm install "$v" || exit 1; done && bun-vm global "${BUN_VERSION%%,*}" \
     && mkdir -p /opt/bun/bin
 RUN for v in $(echo "$RUBY_VERSION" | tr , ' '); do RUBY_CONFIGURE_OPTS=--disable-install-doc ruby-vm install "$v" || exit 1; done \
     && ruby-vm global "${RUBY_VERSION%%,*}" && ruby-vm rehash
-RUN for v in $(echo "$GO_VERSION" | tr , ' '); do go-vm install "$v" || exit 1; done && go-vm use "${GO_VERSION%%,*}"
-RUN for v in $(echo "$PYTHON_VERSION" | tr , ' '); do python-vm install "$v" || exit 1; done && python-vm use "${PYTHON_VERSION%%,*}"
+RUN for v in $(echo "$GO_VERSION" | tr , ' '); do go-vm install "$v" || exit 1; done && go-vm global "${GO_VERSION%%,*}"
+RUN for v in $(echo "$PYTHON_VERSION" | tr , ' '); do python-vm install "$v" || exit 1; done && python-vm global "${PYTHON_VERSION%%,*}"
 
 FROM base AS server
 

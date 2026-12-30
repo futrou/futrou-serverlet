@@ -7,7 +7,7 @@ Ubuntu 26.04 container images for workloads managed by Futrou Serverlets.
 | `ghcr.io/futrou/serverlet:26.04` | Ubuntu with systemd, language runtimes and their version managers, Futrou CLI |
 | `ghcr.io/futrou/serverlet:26.04-desktop` | The image above plus an Xfce desktop and Firefox |
 
-Both are published for `linux/amd64` and `linux/arm64`, and Docker picks the right one. `latest` and `latest-desktop` follow the newest published version. Tags of a single architecture end in `-amd64` or `-arm64`.
+Both are published for `linux/amd64` and `linux/arm64`, and Docker picks the right one. `26.04`, `latest` and their `-desktop` forms follow the newest patch release; a full version such as `26.04.0` stays on its release. Tags of a single architecture end in `-amd64` or `-arm64`.
 
 ```sh
 docker pull ghcr.io/futrou/serverlet:26.04
@@ -19,7 +19,7 @@ docker pull ghcr.io/futrou/serverlet:26.04-desktop
 - systemd as PID 1, with no application services. Journald keeps the log in memory and forwards warnings to the container console. Set `SYSTEMD_LOG_LEVEL` to change systemd's log level (default `warning`).
 - A `serverlet` user (uid 1000) with `sudo` without a password. The image runs as root; log in as `serverlet`. The working directory is `/srv`.
 - The latest Futrou CLI at build time as `/bin/futrou`, installed with its signature verified.
-- `SERVERLET_IMAGE` names the image, such as `futrou/serverlet:26.04` or `futrou/serverlet:26.04-desktop`, and `SERVERLET_IMAGE_VERSION` is its release version, `26.04`.
+- `SERVERLET_IMAGE` names the image, such as `futrou/serverlet:26.04.0` or `futrou/serverlet:26.04.0-desktop`, and `SERVERLET_IMAGE_VERSION` is its release version.
 - English locale (`en_US.UTF-8`), UTC time zone and Ubuntu's colored shell prompt.
 - Packages are installed without their recommended extras, and no compilers are left in the image.
 
@@ -37,11 +37,12 @@ Each build installs the newest release that matches the version. The managers ar
 
 ```sh
 nvm install 22       # the newest 22.x, and use it
-nvm use 26
+nvm use 26           # for yourself
+nvm global 24        # for all users
 rbenv global 3
 ```
 
-Switching the version applies to every shell. The `serverlet` user can install more versions without `sudo`. Ruby and Python are compiled from source, so their first install also adds the build tools with `sudo`, which takes several minutes.
+`global` sets the version for all users. `use` sets it only for you, and comes before the global one; `use global` goes back. `rbenv local` still sets it per folder. A user's own version applies in Bash shells and what they start; services and other processes get the global one. The `serverlet` user can install more versions without `sudo`. Ruby and Python are compiled from source, so their first install also adds the build tools with `sudo`, which takes several minutes.
 
 Downloads use HTTPS only and are verified before they are installed:
 
@@ -89,9 +90,11 @@ make test    # or make test-server, make test-desktop
 
 `.github/workflows/build.yml` runs on every push and pull request. It builds and tests the normal image on `amd64` and `arm64`, then the desktop image on both, each on a native runner. Layers are cached in `ghcr.io/futrou/serverlet-cache`.
 
-Pushes to `main` and `v*` tags also publish to `ghcr.io/futrou/serverlet`. A push to `main` publishes the version in `.env`; a tag such as `v26.05` publishes `26.05`. Both move `latest`. The multi-platform tags are updated only when all four builds pass.
+Pushes to `main` and `v*` tags also publish to `ghcr.io/futrou/serverlet`, and only when all four builds pass. A push to `main` publishes the version in `.env`; a tag such as `v26.05.0` publishes `26.05.0` instead. A version also moves its `major.minor` tag (`26.04`) and `latest`. A new commit cancels the run of the previous one.
 
-To publish by hand, run `docker login ghcr.io`, then `make publish` on an `amd64` and on an `arm64` host, then `scripts/publish-manifests.sh` once.
+After publishing from `main`, CI releases that version: it tags the built commit `v<version>`, creates a GitHub release, bumps the patch number in `.env` with a commit on `main`, and starts the GitLab mirror. Pull `main` before your next push.
+
+To publish by hand, run `docker login ghcr.io`, then `make publish` on an `amd64` and on an `arm64` host, then `scripts/publish.sh "" all manifests` once.
 
 ## Repository mirroring
 

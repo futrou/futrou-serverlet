@@ -1,3 +1,14 @@
+# A version chosen with `nvm use` and the like comes before the one for all users. Without hashing, a switch
+# applies to a running shell at once.
+for tool in nvm bvm gvm pvm; do
+    case ":$PATH:" in
+        *":$HOME/.futrou/$tool/current/bin:"*) ;;
+        *) PATH="$HOME/.futrou/$tool/current/bin:$PATH" ;;
+    esac
+done
+unset tool
+set +h
+
 # ~/.bashrc: executed by bash(1) for non-login shells.
 # see /usr/share/doc/bash/examples/startup-files (in the package bash-doc)
 # for examples

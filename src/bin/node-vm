@@ -51,9 +51,30 @@ match() {
     echo "$found"
 }
 
-# $ROOT/current links the version in use and is in PATH, so a switch applies to every shell at once
-current() { [[ -L "$ROOT/current" ]] && basename "$(readlink "$ROOT/current")"; }
-use() { ln -sfn "versions/$1" "$ROOT/current"; }
+# $ROOT/current is the version for all users (global), ~/.futrou/nvm/current a user's own (use), which comes
+# first. Both are in PATH, so a switch applies to every shell at once.
+OWN="${HOME:-/nonexistent}/.futrou/nvm"
+
+chosen() { if [[ -e "$OWN/current" ]]; then echo "$OWN/current"; else echo "$ROOT/current"; fi; }
+current() { local link; link="$(chosen)"; [[ -L "$link" ]] && basename "$(readlink "$link")"; }
+global_version() { [[ -L "$ROOT/current" ]] && basename "$(readlink "$ROOT/current")"; }
+use() { mkdir -p "$OWN"; ln -sfn "$VERSIONS/$1" "$OWN/current"; }
+forget() { rm -f "$OWN/current"; }
+use_global() {
+    [[ -w "$ROOT" ]] || die "changing the version for all users needs sudo"
+    ln -sfn "versions/$1" "$ROOT/current"
+}
+
+# "global" prints the version for all users, "global <version>" sets it
+global() {
+    if [[ -z "${1:-}" ]]; then global_version || echo none; return; fi
+    local version
+    version="$(local_version "$1")"
+    use_global "$version"
+    echo "Node.js $version is now the version for all users"
+    [[ ! -e "$OWN/current" || "$(current)" == "$version" ]] \
+        || echo "You still use $(current) yourself; 'nvm use global' follows the one for all users"
+}
 
 list() {
     local name now
@@ -64,7 +85,8 @@ list() {
 }
 
 remove() {
-    [[ "$(readlink "$ROOT/current")" != "versions/$1" ]] || rm "$ROOT/current"
+    [[ "$(global_version)" != "$1" ]] || rm -f "$ROOT/current"
+    [[ "$(readlink "$OWN/current" 2>/dev/null)" != "$VERSIONS/$1" ]] || forget
     rm -rf "${VERSIONS:?}/$1"
     echo "Uninstalled Node.js $1"
 }
@@ -78,7 +100,9 @@ Futrou - Node Version Manager
 Usage: node-vm <command> (also installed as nvm) [version]
   install [version|node|--lts]   download the newest release matching 26, 26.1 or 26.1.0 and use it
   uninstall <version>            remove a version
-  use [version]                  use a version (without one: .nvmrc)
+  use [version]                  use a version yourself (without one: .nvmrc)
+  use global                     use the version for all users again
+  global [version]               set or print the version for all users
   alias default <version>        the same as use
   ls                             list installed versions
   ls-remote [--lts]              list versions that can be installed
@@ -137,6 +161,7 @@ install() {
         tar -xJf "$TMP/$file" -C "$TMP/node" --strip-components=1 --no-same-owner
         mv "$TMP/node" "$VERSIONS/$version"
     fi
+    [[ -e "$ROOT/current" || ! -w "$ROOT" ]] || use_global "$version"
     use "$version"
     echo "Now using Node.js $version"
 }
@@ -146,7 +171,9 @@ shift || true
 case "$command" in
     install|i) install "${1:-}" ;;
     uninstall) version="$(local_version "${1:?nvm uninstall <version>}")"; remove "$version" ;;
-    use) version="$(local_version "${1:-}")"; use "$version"; echo "Now using Node.js $version" ;;
+    use) if [[ "${1:-}" == global ]]; then forget; echo "Using the version for all users: $(current || echo none)"
+        else version="$(local_version "${1:-}")"; use "$version"; echo "Now using Node.js $version"; fi ;;
+    global) global "${1:-}" ;;
     alias) [[ "${1:-}" == default ]] || die "only the default alias is supported"
         version="$(local_version "${2:?nvm alias default <version>}")"; use "$version"; echo "default -> $version" ;;
     ls|list) list ;;

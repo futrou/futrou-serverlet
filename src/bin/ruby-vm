@@ -55,7 +55,9 @@ Usage: ruby-vm <command> (also installed as rbenv) [version]
   install <version|latest>       build the newest release matching 4, 4.0 or 4.0.10
   install --list                 list versions that can be installed
   uninstall <version>            remove a version
-  global [version]               set or print the version used everywhere
+  global [version]               set or print the version for all users
+  use <version>                  use a version yourself
+  use global                     use the version for all users again
   local [version]                set or print the version of this folder (.ruby-version)
   version                        print the version in use
   versions                       list installed versions
@@ -66,7 +68,10 @@ Usage: ruby-vm <command> (also installed as rbenv) [version]
 USAGE
 }
 
-# As in rbenv: RBENV_VERSION, else .ruby-version here or above, else the global version
+# A user's own version (use), which comes before the one for all users
+OWN="${HOME:-/nonexistent}/.futrou/rbenv/version"
+
+# RBENV_VERSION, else .ruby-version here or above, else the user's own, else the global version
 version_name() {
     local dir="$PWD"
     if [[ -n "${RBENV_VERSION:-}" ]]; then echo "$RBENV_VERSION"; return; fi
@@ -74,6 +79,7 @@ version_name() {
         if [[ -f "$dir/.ruby-version" ]]; then tr -d '[:space:]' < "$dir/.ruby-version"; return; fi
         dir="${dir%/*}"
     done
+    if [[ -f "$OWN" ]] && [[ -d "$VERSIONS/$(cat "$OWN")" ]]; then cat "$OWN"; return; fi
     [[ -f "$ROOT/version" ]] || die "no Ruby version set (rbenv global <version>)"
     cat "$ROOT/version"
 }
@@ -144,7 +150,13 @@ case "$command" in
         fi ;;
     uninstall) check_name "${1:?rbenv uninstall <version>}"; version="$(match "$1")"; remove "$version"; rehash ;;
     global)
-        if [[ -n "${1:-}" ]]; then check_name "$1"; match "$1" > "$ROOT/version"; else cat "$ROOT/version"; fi ;;
+        if [[ -z "${1:-}" ]]; then cat "$ROOT/version"; exit; fi
+        check_name "$1"; version="$(match "$1")"
+        [[ -w "$ROOT" ]] || die "changing the version for all users needs sudo"
+        echo "$version" > "$ROOT/version" ;;
+    use)
+        if [[ "${1:-}" == global ]]; then rm -f "$OWN"
+        else check_name "${1:?rbenv use <version>}"; version="$(match "$1")"; mkdir -p "${OWN%/*}"; echo "$version" > "$OWN"; fi ;;
     local)
         if [[ -n "${1:-}" ]]; then check_name "$1"; match "$1" > .ruby-version; else cat .ruby-version; fi ;;
     version|version-name) selected ;;

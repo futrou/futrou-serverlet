@@ -97,8 +97,9 @@ test_system() {
             '
     done
     # Installing, switching and removing versions
+    # A login shell: it is the shell's PATH that has the user's own versions
     docker run --rm --user serverlet --entrypoint /bin/bash \
-        -e NODE_VERSION="$NODE_VERSION" -e BUN_VERSION="$BUN_VERSION" -e GO_VERSION="$GO_VERSION" "$1" -c '
+        -e NODE_VERSION="$NODE_VERSION" -e BUN_VERSION="$BUN_VERSION" -e GO_VERSION="$GO_VERSION" "$1" -lc '
         set -euo pipefail
         NODE_VERSION="${NODE_VERSION%%,*}" BUN_VERSION="${BUN_VERSION%%,*}" GO_VERSION="${GO_VERSION%%,*}"
         go_default="$(gvm current)"
@@ -127,6 +128,26 @@ test_system() {
         ! gvm install go1.25.0
         [[ "$(gvm current)" == "$go_default" ]]
         ! gvm list | grep -q 1.25.0
+
+        # "global" is for all users, "use" only for the user who runs it
+        sudo useradd --create-home other
+        other() { sudo su - other -c "$1"; }
+        nvm global 24 && bvm global 1.3 && rbenv global 3
+        nvm use global && bvm use global
+        for command in "node --version" "bun --version" "ruby -e \"puts RUBY_VERSION\""; do
+            [[ "$(eval "$command")" == "$(other "$command")" ]]
+        done
+        [[ "$(other "node --version")" == v24.* && "$(other "bun --version")" == 1.3.* ]]
+        [[ "$(other "ruby -e \"puts RUBY_VERSION\"")" == 3.* ]]
+        nvm use 26 && bvm use 1.4 && rbenv use 4
+        [[ "$(node --version)" == v26.* && "$(bun --version)" == 1.4.* && "$(ruby -e "puts RUBY_VERSION")" == 4.* ]]
+        [[ "$(npm exec --no -- node --version)" == v26.* ]]
+        [[ "$(other "node --version")" == v24.* && "$(other "bun --version")" == 1.3.* ]]
+        [[ "$(nvm current)" == v26.* && "$(nvm global)" == v24.* ]]
+        nvm use global && rbenv use global
+        [[ "$(node --version)" == v24.* && "$(ruby -e "puts RUBY_VERSION")" == 3.* ]]
+        ! other "nvm global 26"
+        nvm global 26 && bvm global 1.4 && rbenv global 4 && bvm use global
 
         rbenv install --list | grep -qx "$(rbenv version)"
         cd /tmp && rbenv local "$(rbenv version)" && ruby -e "puts 1" && gem --version >/dev/null

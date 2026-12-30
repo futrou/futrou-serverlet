@@ -49,9 +49,30 @@ match() {
     echo "$found"
 }
 
-# $ROOT/current links the version in use and is in PATH, so a switch applies to every shell at once
-current() { [[ -L "$ROOT/current" ]] && basename "$(readlink "$ROOT/current")"; }
-use() { ln -sfn "versions/$1" "$ROOT/current"; }
+# $ROOT/current is the version for all users (global), ~/.futrou/gvm/current a user's own (use), which comes
+# first. Both are in PATH, so a switch applies to every shell at once.
+OWN="${HOME:-/nonexistent}/.futrou/gvm"
+
+chosen() { if [[ -e "$OWN/current" ]]; then echo "$OWN/current"; else echo "$ROOT/current"; fi; }
+current() { local link; link="$(chosen)"; [[ -L "$link" ]] && basename "$(readlink "$link")"; }
+global_version() { [[ -L "$ROOT/current" ]] && basename "$(readlink "$ROOT/current")"; }
+use() { mkdir -p "$OWN"; ln -sfn "$VERSIONS/$1" "$OWN/current"; }
+forget() { rm -f "$OWN/current"; }
+use_global() {
+    [[ -w "$ROOT" ]] || die "changing the version for all users needs sudo"
+    ln -sfn "versions/$1" "$ROOT/current"
+}
+
+# "global" prints the version for all users, "global <version>" sets it
+global() {
+    if [[ -z "${1:-}" ]]; then global_version || echo none; return; fi
+    local version
+    version="$(local_version "$1")"
+    use_global "$version"
+    echo "Go $version is now the version for all users"
+    [[ ! -e "$OWN/current" || "$(current)" == "$version" ]] \
+        || echo "You still use $(current) yourself; 'gvm use global' follows the one for all users"
+}
 
 list() {
     local name now
@@ -62,7 +83,8 @@ list() {
 }
 
 remove() {
-    [[ "$(readlink "$ROOT/current")" != "versions/$1" ]] || rm "$ROOT/current"
+    [[ "$(global_version)" != "$1" ]] || rm -f "$ROOT/current"
+    [[ "$(readlink "$OWN/current" 2>/dev/null)" != "$VERSIONS/$1" ]] || forget
     rm -rf "${VERSIONS:?}/$1"
     echo "Uninstalled Go $1"
 }
@@ -76,7 +98,9 @@ Futrou - Go Version Manager
 Usage: go-vm <command> (also installed as gvm) [version]
   install <version|latest> [-B]  download the newest release matching 1.27 or go1.27.4 and use it
   uninstall <go1.x.y>            remove a version
-  use <go1.x.y> [--default]      use a version
+  use <go1.x.y> [--default]      use a version yourself (--default: for all users too)
+  use global                     use the version for all users again
+  global [go1.x.y]               set or print the version for all users
   list                           list installed versions
   listall                        list versions that can be installed
   current                        print the version in use
@@ -86,6 +110,8 @@ USAGE
 
 # Versions are named go1.x.y; "1.x.y" means the same
 named() { check_name "$1"; echo "go${1#go}"; }
+
+local_version() { local v; v="$(named "$1")"; match "$v"; }
 
 releases() { fetch "$MIRROR/?mode=json&include=all" "$TMP/releases.json"; }
 
@@ -108,6 +134,7 @@ install() {
         [[ "$(head -1 "$TMP/go/VERSION")" == "$version" ]] || die "the download is not $version"
         mv "$TMP/go" "$VERSIONS/$version"
     fi
+    [[ -e "$ROOT/current" || ! -w "$ROOT" ]] || use_global "$version"
     use "$version"
     echo "Now using $version"
 }
@@ -117,8 +144,13 @@ shift || true
 case "$command" in
     install) install "${1:-}" ;;
     uninstall) version="$(named "${1:?gvm uninstall <version>}")"; version="$(match "$version")"; remove "$version" ;;
-    use) version="$(named "${1:?gvm use <version>}")"; version="$(match "$version")"; use "$version"
-        echo "Now using version $version" ;;
+    use) if [[ "${1:-}" == global ]]; then forget; echo "Using the version for all users: $(current || echo none)"
+        else
+            version="$(local_version "${1:?gvm use <version>}")"
+            [[ "${2:-}" != --default ]] || use_global "$version"
+            use "$version"; echo "Now using version $version"
+        fi ;;
+    global) global "${1:-}" ;;
     list|ls) list ;;
     listall|ls-remote) scratch; releases; jq -r '.[].version' "$TMP/releases.json" | sort -V ;;
     current) current || echo none ;;

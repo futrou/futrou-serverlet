@@ -51,9 +51,30 @@ match() {
     echo "$found"
 }
 
-# $ROOT/current links the version in use and is in PATH, so a switch applies to every shell at once
-current() { [[ -L "$ROOT/current" ]] && basename "$(readlink "$ROOT/current")"; }
-use() { ln -sfn "versions/$1" "$ROOT/current"; }
+# $ROOT/current is the version for all users (global), ~/.futrou/bvm/current a user's own (use), which comes
+# first. Both are in PATH, so a switch applies to every shell at once.
+OWN="${HOME:-/nonexistent}/.futrou/bvm"
+
+chosen() { if [[ -e "$OWN/current" ]]; then echo "$OWN/current"; else echo "$ROOT/current"; fi; }
+current() { local link; link="$(chosen)"; [[ -L "$link" ]] && basename "$(readlink "$link")"; }
+global_version() { [[ -L "$ROOT/current" ]] && basename "$(readlink "$ROOT/current")"; }
+use() { mkdir -p "$OWN"; ln -sfn "$VERSIONS/$1" "$OWN/current"; }
+forget() { rm -f "$OWN/current"; }
+use_global() {
+    [[ -w "$ROOT" ]] || die "changing the version for all users needs sudo"
+    ln -sfn "versions/$1" "$ROOT/current"
+}
+
+# "global" prints the version for all users, "global <version>" sets it
+global() {
+    if [[ -z "${1:-}" ]]; then global_version || echo none; return; fi
+    local version
+    version="$(local_version "$1")"
+    use_global "$version"
+    echo "Bun $version is now the version for all users"
+    [[ ! -e "$OWN/current" || "$(current)" == "$version" ]] \
+        || echo "You still use $(current) yourself; 'bvm use global' follows the one for all users"
+}
 
 list() {
     local name now
@@ -64,7 +85,8 @@ list() {
 }
 
 remove() {
-    [[ "$(readlink "$ROOT/current")" != "versions/$1" ]] || rm "$ROOT/current"
+    [[ "$(global_version)" != "$1" ]] || rm -f "$ROOT/current"
+    [[ "$(readlink "$OWN/current" 2>/dev/null)" != "$VERSIONS/$1" ]] || forget
     rm -rf "${VERSIONS:?}/$1"
     echo "Uninstalled Bun $1"
 }
@@ -78,7 +100,9 @@ Futrou - Bun Version Manager
 Usage: bun-vm <command> (also installed as bvm) [version]
   install <version|latest>       download the newest release matching 1, 1.4 or 1.4.5 and use it
   uninstall <version>            remove a version
-  use <version>                  use a version
+  use <version>                  use a version yourself
+  use global                     use the version for all users again
+  global [version]               set or print the version for all users
   alias default <version>        the same as use
   ls                             list installed versions
   ls-remote                      list versions that can be installed
@@ -136,6 +160,7 @@ install() {
         [[ "$("$TMP/bun/bin/bun" --version)" == "$version" ]] || die "the download is not Bun $version"
         mv "$TMP/bun" "$VERSIONS/v$version"
     fi
+    [[ -e "$ROOT/current" || ! -w "$ROOT" ]] || use_global "v$version"
     use "v$version"
     echo "Now using Bun $version"
 }
@@ -145,7 +170,9 @@ shift || true
 case "$command" in
     install|i) install "${1:-}" ;;
     uninstall) version="$(local_version "${1:?bvm uninstall <version>}")"; remove "$version" ;;
-    use) version="$(local_version "${1:-}")"; use "$version"; echo "Now using Bun ${version#v}" ;;
+    use) if [[ "${1:-}" == global ]]; then forget; echo "Using the version for all users: $(current || echo none)"
+        else version="$(local_version "${1:-}")"; use "$version"; echo "Now using Bun ${version#v}"; fi ;;
+    global) global "${1:-}" ;;
     alias) [[ "${1:-}" == default ]] || die "only the default alias is supported"
         version="$(local_version "${2:?bvm alias default <version>}")"; use "$version"; echo "default -> $version" ;;
     ls|list) list ;;
