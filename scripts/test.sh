@@ -218,6 +218,12 @@ test_desktop() {
             exit 1
         fi
     done
+    # Only the desktop's user and root may connect to the X server
+    docker exec --user serverlet "$CONTAINER" env DISPLAY=:0 xset q >/dev/null
+    if docker exec --user nobody "$CONTAINER" env DISPLAY=:0 xset q >/dev/null 2>&1; then
+        echo "nobody can connect to the X server" >&2
+        exit 1
+    fi
     remove
 }
 

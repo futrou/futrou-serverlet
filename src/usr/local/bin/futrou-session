@@ -1,4 +1,7 @@
 #!/bin/sh
-# Started by xinit as root: lets the serverlet user draw on the screen and runs Xfce as that user
-xhost +SI:localuser:serverlet >/dev/null
+# Started by xinit as root. Gives the serverlet user the cookie of the X server in ~/.Xauthority, where programs
+# look for it, and runs Xfce as that user
+xauth nlist :0 | runuser -u serverlet -- xauth -q -f /home/serverlet/.Xauthority nmerge -
+# As Ubuntu does for a session: its user, and here root too, may connect by who they are
+xhost +SI:localuser:serverlet +SI:localuser:root >/dev/null
 exec runuser -l serverlet -c 'DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 exec dbus-run-session startxfce4'

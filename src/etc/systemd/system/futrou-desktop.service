@@ -6,7 +6,10 @@ After=dbus.service systemd-user-sessions.service
 
 [Service]
 ExecStartPre=/usr/bin/install -d -m 700 -o serverlet -g serverlet /run/user/1000
-ExecStart=/usr/bin/xinit /usr/local/bin/futrou-session -- /usr/bin/Xorg :0 -sharevts -noreset -s 0 -dpms vt1
+# As startx and login managers do: the server only accepts clients that show the cookie made for this start
+Environment=XAUTHORITY=/run/futrou-desktop.auth
+ExecStartPre=/bin/sh -c 'umask 077; echo "add :0 . $$(mcookie)" | xauth -q -f "$$XAUTHORITY"'
+ExecStart=/usr/bin/xinit /usr/local/bin/futrou-session -- /usr/bin/Xorg :0 -auth /run/futrou-desktop.auth -sharevts -noreset -s 0 -dpms vt1
 # Logging out starts a fresh session
 Restart=always
 RestartSec=2
