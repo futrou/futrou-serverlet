@@ -12,6 +12,7 @@ Both are published for `linux/amd64` and `linux/arm64`, and Docker picks the rig
 ```sh
 docker pull ghcr.io/futrou/serverlet:26.04
 docker pull ghcr.io/futrou/serverlet:26.04-desktop
+docker pull futrou/serverlet:26.04          # the same images on Docker Hub
 ```
 
 ## What is in the image
@@ -22,6 +23,17 @@ docker pull ghcr.io/futrou/serverlet:26.04-desktop
 - `SERVERLET_IMAGE` names the image, such as `futrou/serverlet:26.04.0` or `futrou/serverlet:26.04.0-desktop`, and `SERVERLET_IMAGE_VERSION` is its release version.
 - English locale (`en_US.UTF-8`), UTC time zone and Ubuntu's colored shell prompt.
 - Packages are installed without their recommended extras, and no compilers are left in the image.
+
+## Docker
+
+Docker with Buildx and Compose is installed, and `serverlet` may use it without `sudo`. Its service starts only where it has `CAP_NET_ADMIN`, so elsewhere the machine boots without it. It needs a privileged container and volumes for its storage:
+
+```sh
+docker run -d --privileged --tmpfs /run --tmpfs /run/lock \
+    -v /var/lib/docker -v /var/lib/containerd ghcr.io/futrou/serverlet:26.04
+```
+
+Docker does not work on Nasua yet.
 
 ## Language runtimes
 
@@ -80,7 +92,7 @@ make test    # or make test-server, make test-desktop
 
 ## Versions
 
-`.env` is the one place for the registry, the image name, the release version, the Ubuntu version and the runtime versions. The build passes them to the Dockerfile, so build with `make build` rather than a bare `docker build`. A runtime version is a prefix such as `26` or `1.4`. Several separated by commas are all installed, and the first one is the default.
+`.env` is the one place for the registry, the image name, the release version, the base image and the runtime versions. The build passes them to the Dockerfile, so build with `make build` rather than a bare `docker build`. A runtime version is a prefix such as `26` or `1.4`. Several separated by commas are all installed, and the first one is the default.
 
 ## Layout
 
@@ -92,13 +104,22 @@ make test    # or make test-server, make test-desktop
 
 Pushes to `main` and `v*` tags also publish to `ghcr.io/futrou/serverlet`, and only when all four builds pass. A push to `main` publishes the version in `.env`; a tag such as `v26.05.0` publishes `26.05.0` instead. A version also moves its `major.minor` tag (`26.04`) and `latest`. A new commit cancels the run of the previous one.
 
+The Build workflow can also be run by hand (**Run workflow** on `main`, or `gh workflow run build.yml -f version=26.04.3`); without a version it takes the one in `.env`, and a released version is refused.
+
 After publishing from `main`, CI releases that version: it tags the built commit `v<version>`, creates a GitHub release, bumps the patch number in `.env` with a commit on `main`, and starts the GitLab mirror. Pull `main` before your next push.
 
-To publish by hand, run `docker login ghcr.io`, then `make publish` on an `amd64` and on an `arm64` host, then `scripts/publish.sh "" all manifests` once.
+Every published tag is also on Docker Hub as `futrou/serverlet`, copied there by the same step. It needs `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, of the `main` GitHub environment, which only `main` and `v*` tags may use. The token must be able to write to that repository.
+
+The registries are listed in `REGISTRY_URL` in `.env`. A new one also needs its login in the publish job of `build.yml`.
+
+To publish by hand, run `docker login ghcr.io` and `docker login docker.io`, then `make publish` on an `amd64` and on an `arm64` host, then `scripts/publish.sh "" all manifests` once.
 
 ## Repository mirroring
 
 GitHub (`origin`) and GitLab (`gitlab`) mirror each other:
 
 - GitLab to GitHub is configured in the GitLab project's repository mirroring settings. There is no `.gitlab-ci.yml`.
-- GitHub to GitLab is done by `.github/workflows/mirror.yml`, which needs the `GITLAB_SSH_KEY` GitHub Actions secret.
+- GitHub to GitLab is done by `.github/workflows/mirror.yml`, which runs on pushes to `main` and of tags, and pushes every tag GitLab does not have yet. The release job also starts it. It needs the `GITLAB_SSH_KEY` secret of the `main` environment.
+
+## License
+[MIT License](LICENSE)

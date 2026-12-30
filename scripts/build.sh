@@ -15,7 +15,7 @@ esac
 PLATFORM="linux/$CURRENT_ARCH"
 TAG="${1:-$VERSION}"
 VARIANT="${2:-all}"
-IMAGE="$REGISTRY_URL/$NAME"
+IMAGE="${REGISTRY_URL%%,*}/$NAME"
 # Links the published package to the repository
 SOURCE_LABEL="org.opencontainers.image.source=https://github.com/futrou/futrou-serverlet"
 
@@ -35,7 +35,7 @@ build_server() {
     # A desktop build only reads this cache: the server build has already written it
     cache_args server "$([[ "$VARIANT" == desktop ]] && echo false || echo true)"
     docker build --platform "$PLATFORM" --provenance=false "${CACHE[@]}" \
-        --build-arg UBUNTU_VERSION="$UBUNTU_VERSION" \
+        --build-arg BASE_IMAGE="$BASE_IMAGE" \
         --build-arg SERVERLET_IMAGE_NAME="$NAME" \
         --build-arg SERVERLET_IMAGE_VERSION="$TAG" \
         --build-arg NODE_VERSION="$NODE_VERSION" \
@@ -52,7 +52,7 @@ build_server() {
 build_desktop() {
     cache_args desktop true
     docker build --platform "$PLATFORM" --provenance=false "${CACHE[@]}" \
-        --build-arg BASE_IMAGE="$IMAGE:$TAG-$CURRENT_ARCH" \
+        --build-arg SERVER_IMAGE="$IMAGE:$TAG-$CURRENT_ARCH" \
         --label "$SOURCE_LABEL" \
         -t "$IMAGE:$TAG-desktop-$CURRENT_ARCH" --progress=plain -f Dockerfile.desktop .
     echo "Built $IMAGE:$TAG-desktop-$CURRENT_ARCH"

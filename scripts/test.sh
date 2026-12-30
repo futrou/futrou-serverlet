@@ -41,6 +41,24 @@ remove() {
     CONTAINER=""
 }
 
+# Docker inside the image. It needs a privileged container, and volumes because it cannot store images on the
+# container's own file system. dockerd runs alone here: systemd in a privileged container reaches into the host.
+test_docker() {
+    CONTAINER="$(docker run -d --privileged -v /var/lib/docker -v /var/lib/containerd --entrypoint dockerd "$1")"
+    for _ in $(seq 60); do
+        docker exec "$CONTAINER" docker info >/dev/null 2>&1 && break
+        sleep 1
+    done
+    docker exec --user serverlet "$CONTAINER" bash -c '
+        set -euo pipefail
+        docker compose version >/dev/null && docker buildx version >/dev/null
+        docker run --rm busybox true
+        printf "FROM busybox\nRUN true\n" | docker build -q - >/dev/null
+    ' || { docker logs "$CONTAINER" 2>&1 | tail -20 >&2; exit 1; }
+    docker rm -f -v "$CONTAINER" >/dev/null
+    CONTAINER=""
+}
+
 # The system and the runtimes, as root and as the serverlet user
 test_system() {
     local user
@@ -54,6 +72,7 @@ test_system() {
                 . /etc/os-release
                 [[ "$PRETTY_NAME" == "$OS_NAME" ]]
                 [[ "$LANG" == en_US.UTF-8 ]]
+                [[ "$(date +%Z)" == UTC && "$(sudo su - serverlet -c "echo \$TZ")" == Etc/UTC ]]
                 [[ "$SERVERLET_IMAGE" == "$IMAGE_NAME" ]]
                 [[ "$SERVERLET_IMAGE_VERSION" == "$IMAGE_TAG" ]]
                 [[ "$(sudo su - serverlet -c "echo \$SERVERLET_IMAGE_VERSION")" == "$IMAGE_TAG" ]]
@@ -155,16 +174,17 @@ test_system() {
 }
 
 test_server() {
-    local image="$REGISTRY_URL/$NAME:${VERSION}-${ARCH}"
+    local image="${REGISTRY_URL%%,*}/$NAME:${VERSION}-${ARCH}"
     echo "Testing $image"
     test_system "$image" "$NAME:$VERSION"
+    test_docker "$image"
     boot "$image"
     docker exec "$CONTAINER" bash -c '[[ "$(cat /proc/1/comm)" == systemd ]] && journalctl -n 1 >/dev/null'
     remove
 }
 
 test_desktop() {
-    local image="$REGISTRY_URL/$NAME:${VERSION}-desktop-${ARCH}"
+    local image="${REGISTRY_URL%%,*}/$NAME:${VERSION}-desktop-${ARCH}"
     echo "Testing $image"
     test_system "$image" "$NAME:$VERSION-desktop"
     boot "$image"

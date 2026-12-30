@@ -23,6 +23,11 @@ printf '%s="%s"\n' SERVERLET_IMAGE "$SERVERLET_IMAGE" SERVERLET_IMAGE_VERSION "$
 if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi
 useradd --create-home --uid 1000 --user-group --shell /bin/bash serverlet
 chown serverlet:serverlet /srv
+# Docker without sudo
+usermod --append --groups docker serverlet
+
+# A container has no kernel modules of its own to load
+systemctl mask systemd-modules-load.service
 # Ubuntu's colourful prompt for root too (useradd gave serverlet its copy)
 install -m 644 /etc/skel/.bashrc /root/.bashrc
 

@@ -1,8 +1,8 @@
 # src/ mirrors the file system of the image: files are copied to the same path, and the scripts in
 # /opt/futrou/install do the installing.
 # Every ARG comes from .env (scripts/build.sh passes them), there are no defaults here
-ARG UBUNTU_VERSION
-FROM ubuntu:${UBUNTU_VERSION} AS futrou-cli
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS futrou-cli
 
 ENV DEBIAN_FRONTEND=noninteractive \
     FUTROU_INSTALL=/out
@@ -17,7 +17,7 @@ RUN curl --fail --location --silent --show-error https://futrou.com/install.sh \
     && test -x /out/bin/futrou \
     && rm -rf /var/log/* /tmp/* /var/tmp/* /root/.bash_history
 
-FROM ubuntu:${UBUNTU_VERSION} AS base
+FROM ${BASE_IMAGE} AS base
 
 COPY src/opt/futrou/install/packages.sh /opt/futrou/install/
 RUN /opt/futrou/install/packages.sh

@@ -1,3 +1,4 @@
 PATH="/opt/nvm/current/bin:/opt/bvm/current/bin:/opt/bun/bin:/opt/rbenv/shims:/opt/gvm/current/bin:/opt/pvm/current/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 BUN_INSTALL="/opt/bun"
 GOPATH="/srv/go"
+TZ="Etc/UTC"

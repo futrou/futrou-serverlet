@@ -2,8 +2,8 @@
 # at /dev/fb0, systemd starts futrou-desktop.service: Xorg draws on it with the fbdev driver and reads the
 # keyboard and pointer from /dev/input/event0 and event1 with evdev (src/etc/X11/xorg.conf), and xinit runs
 # Xfce as the serverlet user.
-ARG BASE_IMAGE
-FROM ${BASE_IMAGE}
+ARG SERVER_IMAGE
+FROM ${SERVER_IMAGE}
 
 COPY --exclude=bin src/ /
 COPY src/bin/ /bin/
