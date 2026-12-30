@@ -8,10 +8,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 source .env
-VERSION="${1:-$SERVERLET_IMAGE_VERSION}"
+VERSION="${1:-$VERSION}"
 VARIANT="${2:-all}"
 STEP="${3:-push}"
-IMAGE="$REGISTRY_URL/$SERVERLET_IMAGE_NAME"
+IMAGE="$REGISTRY_URL/$NAME"
 
 usage() { echo "Usage: $0 [version] [server|desktop|all] [push|manifests]" >&2; exit 64; }
 
@@ -33,20 +33,24 @@ push() {
     docker push "$IMAGE:$VERSION${suffix}-$arch"
 }
 
+# <alias> and its per-architecture tags point to the images of this version
+join() {
+    local alias="$1" suffix="$2" arch
+    for arch in amd64 arm64; do
+        docker buildx imagetools create -t "$IMAGE:$alias${suffix}-$arch" "$IMAGE:$VERSION${suffix}-$arch"
+    done
+    docker buildx imagetools create -t "$IMAGE:$alias${suffix}" \
+        "$IMAGE:$VERSION${suffix}-amd64" "$IMAGE:$VERSION${suffix}-arm64"
+}
+
 manifests() {
     local suffix="$1"
-    local amd64="${IMAGE}:${VERSION}${suffix}-amd64"
-    local arm64="${IMAGE}:${VERSION}${suffix}-arm64"
-    local latest_amd64="${IMAGE}:latest${suffix}-amd64"
-    local latest_arm64="${IMAGE}:latest${suffix}-arm64"
-
-    docker buildx imagetools create -t "$latest_amd64" "$amd64"
-    docker buildx imagetools create -t "$latest_arm64" "$arm64"
-    docker buildx imagetools create -t "${IMAGE}:${VERSION}${suffix}" "$amd64" "$arm64"
-    docker buildx imagetools create -t "${IMAGE}:latest${suffix}" "$latest_amd64" "$latest_arm64"
-    # 26.04.3 also moves 26.04
+    docker buildx imagetools create -t "$IMAGE:$VERSION${suffix}" \
+        "$IMAGE:$VERSION${suffix}-amd64" "$IMAGE:$VERSION${suffix}-arm64"
+    join latest "$suffix"
+    # 26.04.3 also moves 26.04, so that a user can stay on it and still get its patch releases
     if [[ "$VERSION" =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
-        docker buildx imagetools create -t "${IMAGE}:${BASH_REMATCH[1]}${suffix}" "$amd64" "$arm64"
+        join "${BASH_REMATCH[1]}" "$suffix"
     fi
 }
 

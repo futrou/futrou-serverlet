@@ -7,7 +7,7 @@ Ubuntu 26.04 container images for workloads managed by Futrou Serverlets.
 | `ghcr.io/futrou/serverlet:26.04` | Ubuntu with systemd, language runtimes and their version managers, Futrou CLI |
 | `ghcr.io/futrou/serverlet:26.04-desktop` | The image above plus an Xfce desktop and Firefox |
 
-Both are published for `linux/amd64` and `linux/arm64`, and Docker picks the right one. `26.04`, `latest` and their `-desktop` forms follow the newest patch release; a full version such as `26.04.0` stays on its release. Tags of a single architecture end in `-amd64` or `-arm64`.
+Both are published for `linux/amd64` and `linux/arm64`, and Docker picks the right one. `26.04`, `latest` and their `-desktop` forms follow the newest patch release, so pin `26.04` to stay on it and still get fixes; a full version such as `26.04.0` stays on its release. Tags of a single architecture end in `-amd64` or `-arm64`.
 
 ```sh
 docker pull ghcr.io/futrou/serverlet:26.04

@@ -8,7 +8,7 @@ managers are in `src/bin/`, and build, test and publish scripts are in `scripts/
 
 - **Versions:** `.env` is tracked and holds the image name, release version and runtime
   versions. `README.md` repeats them, so update both together. Never put secrets in `.env`.
-  `SERVERLET_IMAGE_VERSION` is the next version to release: CI bumps its patch number after each one.
+  `VERSION` is the next version to release: CI bumps its patch number after each one.
 - **Both images:** what belongs to every machine goes into `Dockerfile`, only the desktop into
   `Dockerfile.desktop`. A file in `src/` for the desktop must be removed by `system.sh`.
 - **Version managers:** each is a self-contained script, without a shared helper. Download only over

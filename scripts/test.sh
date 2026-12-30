@@ -8,7 +8,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 source .env
 VARIANT="${1:-all}"
-VERSION="${2:-$SERVERLET_IMAGE_VERSION}"
+VERSION="${2:-$VERSION}"
 ARCH="$(uname -m)"
 case "$ARCH" in
     x86_64) ARCH=amd64 ;;
@@ -155,18 +155,18 @@ test_system() {
 }
 
 test_server() {
-    local image="$REGISTRY_URL/$SERVERLET_IMAGE_NAME:${VERSION}-${ARCH}"
+    local image="$REGISTRY_URL/$NAME:${VERSION}-${ARCH}"
     echo "Testing $image"
-    test_system "$image" "$SERVERLET_IMAGE_NAME:$VERSION"
+    test_system "$image" "$NAME:$VERSION"
     boot "$image"
     docker exec "$CONTAINER" bash -c '[[ "$(cat /proc/1/comm)" == systemd ]] && journalctl -n 1 >/dev/null'
     remove
 }
 
 test_desktop() {
-    local image="$REGISTRY_URL/$SERVERLET_IMAGE_NAME:${VERSION}-desktop-${ARCH}"
+    local image="$REGISTRY_URL/$NAME:${VERSION}-desktop-${ARCH}"
     echo "Testing $image"
-    test_system "$image" "$SERVERLET_IMAGE_NAME:$VERSION-desktop"
+    test_system "$image" "$NAME:$VERSION-desktop"
     boot "$image"
     docker exec "$CONTAINER" bash -c '
         set -euo pipefail

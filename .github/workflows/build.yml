@@ -53,10 +53,10 @@ jobs:
         run: |
           . ./.env
           # A v* tag names the version, everything else uses the one in .env
-          version="$SERVERLET_IMAGE_VERSION"
+          version="$VERSION"
           [[ "$GITHUB_REF" != refs/tags/v* ]] || version="${GITHUB_REF_NAME#v}"
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-          echo "CACHE_REPOSITORY=$REGISTRY_URL/$SERVERLET_IMAGE_NAME-cache" >> "$GITHUB_ENV"
+          echo "CACHE_REPOSITORY=$REGISTRY_URL/$NAME-cache" >> "$GITHUB_ENV"
 
           config=/etc/docker/daemon.json
           current="$(sudo cat "$config" 2>/dev/null || echo '{}')"
@@ -141,15 +141,15 @@ jobs:
           git config user.name "Futrou Bot"
           git config user.email "bot@futrou.com"
           . ./.env
-          version="$SERVERLET_IMAGE_VERSION"
+          version="$VERSION"
           if [[ ! "$version" =~ ^([0-9]+\.[0-9]+)\.([0-9]+)$ ]]; then
-              echo "SERVERLET_IMAGE_VERSION must be major.minor.patch, not $version" >&2
+              echo "VERSION must be major.minor.patch, not $version" >&2
               exit 1
           fi
           next="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1))"
 
           git tag "v$version" "$GITHUB_SHA"
-          sed -i "s/^SERVERLET_IMAGE_VERSION=.*/SERVERLET_IMAGE_VERSION=$next/" .env
+          sed -i "s/^VERSION=.*/VERSION=$next/" .env
           git commit -m "Build - bump the version" .env
           # Both or neither. A newer commit on main rejects this, and its own run releases the version.
           if ! git push --atomic origin HEAD:main "v$version"; then

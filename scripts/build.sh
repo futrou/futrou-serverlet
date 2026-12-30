@@ -13,9 +13,9 @@ case "$CURRENT_ARCH" in
     *) echo "Unsupported architecture: $CURRENT_ARCH" >&2; exit 1 ;;
 esac
 PLATFORM="linux/$CURRENT_ARCH"
-TAG="${1:-$SERVERLET_IMAGE_VERSION}"
+TAG="${1:-$VERSION}"
 VARIANT="${2:-all}"
-IMAGE="$REGISTRY_URL/$SERVERLET_IMAGE_NAME"
+IMAGE="$REGISTRY_URL/$NAME"
 # Links the published package to the repository
 SOURCE_LABEL="org.opencontainers.image.source=https://github.com/futrou/futrou-serverlet"
 
@@ -36,7 +36,7 @@ build_server() {
     cache_args server "$([[ "$VARIANT" == desktop ]] && echo false || echo true)"
     docker build --platform "$PLATFORM" --provenance=false "${CACHE[@]}" \
         --build-arg UBUNTU_VERSION="$UBUNTU_VERSION" \
-        --build-arg SERVERLET_IMAGE_NAME="$SERVERLET_IMAGE_NAME" \
+        --build-arg SERVERLET_IMAGE_NAME="$NAME" \
         --build-arg SERVERLET_IMAGE_VERSION="$TAG" \
         --build-arg NODE_VERSION="$NODE_VERSION" \
         --build-arg BUN_VERSION="$BUN_VERSION" \
