@@ -1,5 +1,7 @@
-# The desktop image is the normal image (Dockerfile) with a desktop on top. It draws on the screen of the
-# Futrou sandbox (/dev/fb0), without a VNC server.
+# The desktop image is the normal image (Dockerfile) with an Xfce desktop on top. When the machine has a screen
+# at /dev/fb0, systemd starts futrou-desktop.service: Xorg draws on it with the fbdev driver and reads the
+# keyboard and pointer from /dev/input/event0 and event1 with evdev (src/etc/X11/xorg.conf), and xinit runs
+# Xfce as the serverlet user.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 

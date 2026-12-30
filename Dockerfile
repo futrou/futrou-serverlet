@@ -2,7 +2,6 @@
 # /opt/futrou/install do the installing.
 # Every ARG comes from .env (scripts/build.sh passes them), there are no defaults here
 ARG UBUNTU_VERSION
-
 FROM ubuntu:${UBUNTU_VERSION} AS futrou-cli
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -58,6 +57,7 @@ COPY --from=runtimes --chown=1000:1000 /opt/rbenv /opt/rbenv
 COPY --from=runtimes --chown=1000:1000 /opt/gvm /opt/gvm
 COPY --from=runtimes --chown=1000:1000 /opt/pvm /opt/pvm
 COPY --from=futrou-cli /out/bin/futrou /bin/futrou
+
 # Everything of src/, then one step that sets the system up, fixes owners and modes and drops the desktop files
 # /bin is a link in Ubuntu, which a copied folder cannot replace, so src/bin is copied on its own
 COPY --exclude=bin src/ /

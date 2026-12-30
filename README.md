@@ -64,7 +64,7 @@ The Nasua runtime sets this up by itself for containers that run systemd.
 
 ### Desktop
 
-The desktop starts for the `serverlet` user when the machine has a screen at `/dev/fb0`, as a Nasua sandbox does. Plain Docker has none, so there the image runs like the normal one. There is no VNC server in the image. Running the desktop on Nasua has not been verified yet.
+When the machine has a screen at `/dev/fb0`, as a Nasua sandbox does, systemd starts Xorg on it (`fbdev` for the screen, `evdev` for the keyboard at `/dev/input/event0` and the pointer at `event1`) and runs Xfce as the `serverlet` user. Logging out starts a new session. Plain Docker has no screen, so there the image runs like the normal one. Running the desktop on Nasua has not been verified yet.
 
 ## Build and test
 
