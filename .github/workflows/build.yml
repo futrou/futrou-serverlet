@@ -11,7 +11,13 @@ on:
     branches: ['**']
     tags: ['v*']
   pull_request:
+  # By hand: on main it publishes and releases the given version
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g. 26.04.3). Empty: the one in .env'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -50,13 +56,26 @@ jobs:
         name: Set up the build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           . ./.env
-          # A v* tag names the version, everything else uses the one in .env
-          version="$VERSION"
-          [[ "$GITHUB_REF" != refs/tags/v* ]] || version="${GITHUB_REF_NAME#v}"
+          # A v* tag names the version, else the one given by hand, else the one in .env
+          version="${INPUT_VERSION:-$VERSION}"
+          [[ "$GITHUB_REF" != refs/tags/v* ]] || version="$GITHUB_REF_NAME"
+          version="${version#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              echo "::error::Not a version: $version"
+              exit 1
+          fi
+          # Before anything is built: a released version is not published over
+          if [[ "$GITHUB_REF" == refs/heads/main ]] && git ls-remote --exit-code --tags origin "v$version" >/dev/null; then
+              echo "::error::$version is already released"
+              exit 1
+          fi
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-          echo "CACHE_REPOSITORY=$REGISTRY_URL/$NAME-cache" >> "$GITHUB_ENV"
+          # The first registry of .env is where builds go, with the token of the workflow
+          registry="${REGISTRY_URL%%,*}"
+          echo "CACHE_REPOSITORY=$registry/$NAME-cache" >> "$GITHUB_ENV"
 
           config=/etc/docker/daemon.json
           current="$(sudo cat "$config" 2>/dev/null || echo '{}')"
@@ -64,7 +83,7 @@ jobs:
           jq '.features["containerd-snapshotter"] = true' <<< "$current" | sudo tee "$config" >/dev/null
           sudo systemctl restart docker
 
-          echo "$GITHUB_TOKEN" | docker login "$REGISTRY_URL" --username "$GITHUB_ACTOR" --password-stdin
+          echo "$GITHUB_TOKEN" | docker login "$registry" --username "$GITHUB_ACTOR" --password-stdin
       - name: Build
         run: ./scripts/build.sh "$RELEASE_VERSION" server
       - name: Test
@@ -107,6 +126,8 @@ jobs:
     name: manifests (${{ matrix.image }})
     needs: [server, desktop]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    # Holds the Docker Hub secrets, and only main and v* tags may use it
+    environment: main
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -118,6 +139,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup
+      # Only this job writes to the other registries, and only it has their credentials
+      - name: Log in to the other registries
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          . ./.env
+          IFS=, read -ra registries <<< "$REGISTRY_URL"
+          for registry in "${registries[@]:1}"; do
+              case "$registry" in
+                  docker.io) username="$DOCKERHUB_USERNAME" token="$DOCKERHUB_TOKEN" ;;
+                  *) username="" token="" ;;
+              esac
+              if [[ -z "$username" || -z "$token" ]]; then
+                  echo "::error::No credentials for $registry: add them to this step and the main environment"
+                  exit 1
+              fi
+              echo "$token" | docker login "$registry" --username "$username" --password-stdin
+          done
       - name: Publish the version and latest tags
         run: ./scripts/publish.sh "$RELEASE_VERSION" "${{ matrix.image }}" manifests
 
@@ -137,11 +177,13 @@ jobs:
       - name: Tag, bump the version and create the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           git config user.name "Futrou Bot"
           git config user.email "bot@futrou.com"
           . ./.env
-          version="$VERSION"
+          version="${INPUT_VERSION:-$VERSION}"
+          version="${version#v}"
           if [[ ! "$version" =~ ^([0-9]+\.[0-9]+)\.([0-9]+)$ ]]; then
               echo "VERSION must be major.minor.patch, not $version" >&2
               exit 1
@@ -149,10 +191,15 @@ jobs:
           next="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1))"
 
           git tag "v$version" "$GITHUB_SHA"
-          sed -i "s/^VERSION=.*/VERSION=$next/" .env
-          git commit -m "Build - bump the version" .env
+          # Releasing an older version by hand does not move .env back
+          refs=("v$version")
+          if [[ "$(printf '%s\n' "$VERSION" "$next" | sort -V | tail -1)" == "$next" && "$next" != "$VERSION" ]]; then
+              sed -i "s/^VERSION=.*/VERSION=$next/" .env
+              git commit -m "Build - bump the version" .env
+              refs+=(HEAD:main)
+          fi
           # Both or neither. A newer commit on main rejects this, and its own run releases the version.
-          if ! git push --atomic origin HEAD:main "v$version"; then
+          if ! git push --atomic origin "${refs[@]}"; then
               git fetch origin main
               if [[ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]]; then
                   echo "main has moved on, its build will release $version"

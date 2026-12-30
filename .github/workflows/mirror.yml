@@ -36,15 +36,18 @@ jobs:
       - name: Mirror to gitlab.com/futrou/futrou-serverlet.git
         run: |
           git remote add gitlab git@gitlab.com:futrou/futrou-serverlet.git
-          LOCAL=$(git rev-parse HEAD)
-          REMOTE=$(git ls-remote gitlab refs/heads/main | awk '{print $1}')
-          if [ "$LOCAL" = "$REMOTE" ]; then
-            echo "Already in sync, skipping push."
-            exit 0
+          # A run for a tag pushes tags only: its commit may be older than main
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            LOCAL=$(git rev-parse HEAD)
+            REMOTE=$(git ls-remote gitlab refs/heads/main | awk '{print $1}')
+            if [ "$LOCAL" = "$REMOTE" ]; then
+              echo "main is already in sync."
+            else
+              echo "Local:  $LOCAL"
+              echo "Remote: $REMOTE"
+              git push gitlab HEAD:main || (git pull gitlab main --rebase && git push gitlab HEAD:main)
+            fi
           fi
-          echo "Local:  $LOCAL"
-          echo "Remote: $REMOTE"
-          git push gitlab HEAD:main || (git pull gitlab main --rebase && git push gitlab HEAD:main)
           # Only push tags GitLab doesn't already have; pushing --tags
           # unconditionally fails the whole command on the first tag that
           # already exists remotely (tags are immutable, so re-pushing an
