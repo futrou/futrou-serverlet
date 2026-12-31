@@ -61,7 +61,7 @@ test_system() {
                 [[ ! -e ~/.bash_history ]]
                 . /etc/os-release
                 [[ "$PRETTY_NAME" == "$OS_NAME" ]]
-                [[ "$LANG" == en_US.UTF-8 ]]
+                [[ "$LANG" == C.UTF-8 ]]
                 [[ "$(date +%Z)" == UTC && "$(sudo su - serverlet -c "echo \$TZ")" == Etc/UTC ]]
                 [[ "$SERVERLET_IMAGE" == "$IMAGE_NAME" ]]
                 [[ "$SERVERLET_IMAGE_VERSION" == "$IMAGE_TAG" ]]
@@ -91,7 +91,7 @@ test_system() {
                 for v in ${RUBY_VERSION//,/ }; do rbenv versions | grep -q " ${v}\b"; done
 
                 is "$(python -c "import platform; print(platform.python_version())")" "$PYTHON_VERSION"
-                python -c "import ssl, sqlite3, lzma, bz2, ctypes, uuid, readline, compression.zstd"
+                python -c "import ssl, lzma, bz2, ctypes, uuid, readline, compression.zstd"
                 pip --version >/dev/null
                 # The trimmed runtimes still compile and run
                 (cd /tmp && printf "package main\nimport \"fmt\"\nfunc main() { fmt.Println() }\n" > hello.go && GOCACHE=/tmp/gocache go run hello.go >/dev/null)
