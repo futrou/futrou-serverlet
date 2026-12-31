@@ -1,20 +1,28 @@
 name: Build
 
 # Every push and pull request builds and tests the normal and the desktop image on amd64 and arm64, each on its
-# native runner. Pushes to main and v* tags publish them, and join the two architectures into one tag per image.
+# native runner, and publishes nothing. Only a release publishes them, and joins the two architectures into one tag
+# per image: the Release workflow, or a pushed v* tag.
 #
-#   version -> server (amd64, arm64) -> desktop (amd64, arm64) -> manifests (server, desktop) -> release
+#   version -> server (amd64, arm64) -> desktop (amd64, arm64) -> manifests (server, desktop)
+#           -> release -> mirror -> GitHub release
 #
-# A release (main only) tags the commit that was built as v<version>, and bumps the patch number in .env.
+# The Release workflow (main only) then tags the commit that was built as v<version>, bumps the patch number in .env and publishes a
+# GitHub release with the changelog.
 on:
   push:
     branches: ['**']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
-  # By hand: release.yml runs this with a version
+  # A release: release.yml runs this
   workflow_call:
     inputs:
+      release:
+        description: 'Publish the images and release the version'
+        type: boolean
+        required: false
+        default: false
       version:
         description: 'Version to release (e.g. 26.04.3). Empty: the next one after the latest release'
         type: string
@@ -25,14 +33,16 @@ permissions:
   contents: read
 
 env:
-  PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-  # Layers are cached in the registry. A fork's pull request can read the cache but not write it.
-  CACHE_WRITE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+  PUBLISH: ${{ github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || (inputs.release == true && github.ref == 'refs/heads/main')) }}
+  # Layers are cached in the registry. Only main and releases write it, and releases have a cache of their own, which
+  # other runs do not write: what is published does not start from their layers.
+  CACHE_WRITE: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
 
-# A new commit cancels the run of the previous one on the same branch, also on main
+# A new commit cancels the run of the previous one on the same branch, also on main. Runs that publish (releases and
+# v* tags) share one group instead: a commit never cancels one, and they do not move the shared tags at the same time.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ (inputs.release || startsWith(github.ref, 'refs/tags/v')) && 'publish' || format('build-{0}', github.ref) }}
+  cancel-in-progress: ${{ !inputs.release && !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   # Worked out once, so that every job builds and releases the same version
@@ -42,6 +52,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Work out the version
@@ -55,11 +66,11 @@ jobs:
               version="$GITHUB_REF_NAME"
           elif [[ -n "$INPUT_VERSION" ]]; then
               version="$INPUT_VERSION"
-          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+          elif [[ "$PUBLISH" == true ]]; then
               # The next patch after the latest release, or .env when that is higher (a new major or minor)
               tags="$(git ls-remote --tags --refs origin 'v*')"
               latest="$(sed -n 's#.*refs/tags/v\([0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' <<< "$tags" | sort -V | tail -1)"
-              next="${latest:+${latest%.*}.$((${latest##*.} + 1))}"
+              next="${latest:+${latest%.*}.$((10#${latest##*.} + 1))}"
               version="$(printf '%s\n' "$VERSION" $next | sort -V | tail -1)"
           else
               version="$VERSION"
@@ -69,18 +80,26 @@ jobs:
               echo "::error::Not a version: $version"
               exit 1
           fi
-          # A release needs all three parts, or the next one cannot be worked out
-          if [[ "$GITHUB_REF" == refs/heads/main && ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::A release needs major.minor.patch, not $version"
+          # What is published needs all three parts: two would overwrite the moving major.minor tag, and the next
+          # version cannot be worked out from them
+          if [[ "$PUBLISH" == true && ! "$version" =~ ^[0-9]+\.[0-9]+\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::A release needs major.minor.patch without leading zeros in the patch, not $version"
               exit 1
           fi
-          # Before anything is built: a released version is not published over
-          if [[ "$GITHUB_REF" == refs/heads/main ]] && git ls-remote --exit-code --tags origin "v$version" >/dev/null; then
-              echo "::error::$version is already released"
-              exit 1
+          # Before anything is built: a released version is not published over. ls-remote exits with 2 when there is
+          # no such tag, anything else but 0 means that the tags could not be read
+          if [[ "$PUBLISH" == true && "$GITHUB_REF" == refs/heads/main ]]; then
+              status=0
+              git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null || status=$?
+              case "$status" in
+                  0) echo "::error::$version is already released"; exit 1 ;;
+                  2) ;;
+                  *) echo "::error::Cannot read the tags"; exit 1 ;;
+              esac
           fi
           echo "Version $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
   server:
     name: server (${{ matrix.arch }})
@@ -113,6 +132,7 @@ jobs:
           # The first registry of .env is where builds go, with the token of the workflow
           registry="${REGISTRY_URL%%,*}"
           echo "CACHE_REPOSITORY=$registry/$NAME-cache" >> "$GITHUB_ENV"
+          if [[ "$PUBLISH" == true ]]; then echo "CACHE_SCOPE=-release" >> "$GITHUB_ENV"; fi
 
           config=/etc/docker/daemon.json
           current="$(sudo cat "$config" 2>/dev/null || echo '{}')"
@@ -121,7 +141,10 @@ jobs:
           sudo systemctl restart docker
 
           echo "$GITHUB_TOKEN" | docker login "$registry" --username "$GITHUB_ACTOR" --password-stdin
+      # A release builds the normal image from scratch. Its desktop job then reads the cache written here.
       - name: Build
+        env:
+          CACHE_READ: ${{ env.PUBLISH != 'true' }}
         run: ./scripts/build.sh "$RELEASE_VERSION" server
       - name: Test
         run: ./scripts/test.sh server "$RELEASE_VERSION"
@@ -162,7 +185,7 @@ jobs:
   manifests:
     name: manifests (${{ matrix.image }})
     needs: [version, server, desktop]
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: needs.version.outputs.publish == 'true'
     # Holds the Docker Hub secrets, and only main and v* tags may use it
     environment: main
     runs-on: ubuntu-26.04
@@ -201,19 +224,17 @@ jobs:
   release:
     name: release
     needs: [version, manifests]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: needs.version.outputs.publish == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
       contents: write
-      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Tag, bump the version and create the release
+      - name: Tag and bump the version
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION_TO_RELEASE: ${{ needs.version.outputs.version }}
         run: |
           git config user.name "Futrou Bot"
@@ -224,26 +245,72 @@ jobs:
               echo "VERSION must be major.minor.patch, not $version" >&2
               exit 1
           fi
-          next="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1))"
+          next="${BASH_REMATCH[1]}.$((10#${BASH_REMATCH[2]} + 1))"
 
-          git tag "v$version" "$GITHUB_SHA"
-          # Releasing an older version by hand does not move .env back
-          refs=("v$version")
-          if [[ "$(printf '%s\n' "$VERSION" "$next" | sort -V | tail -1)" == "$next" && "$next" != "$VERSION" ]]; then
-              sed -i "s/^VERSION=.*/VERSION=$next/" .env
-              git commit -m "Build - bump the version" .env
-              refs+=(HEAD:main)
-          fi
-          # Both or neither. A newer commit on main rejects this, and its own run releases the version.
-          if ! git push --atomic origin "${refs[@]}"; then
-              git fetch origin main
-              if [[ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]]; then
-                  echo "main has moved on, its build will release $version"
-                  exit 0
-              fi
+          # "Re-run failed jobs" after a failure further down finds the tag already pushed, and goes on from there
+          tagged="$(git ls-remote --tags origin "refs/tags/v$version" | cut -f1)"
+          if [[ -z "$tagged" ]]; then
+              git tag "v$version" "$GITHUB_SHA"
+              git push origin "v$version"
+          elif [[ "$tagged" != "$GITHUB_SHA" ]]; then
+              echo "::error::v$version is already released from another commit"
               exit 1
           fi
 
-          gh release create "v$version" --title "v$version" --generate-notes --verify-tag
-          # Pushes made with the workflow's token start no other workflow, so the GitLab mirror is started here
-          gh workflow run mirror.yml --ref main
+          # The bump goes on top of main as it is now, which may have new commits since this build started
+          bumped=false
+          for _ in 1 2 3; do
+              git fetch origin main
+              git checkout -q -B main origin/main
+              current="$(. ./.env && echo "$VERSION")"
+              # Releasing an older version does not move .env back
+              if [[ "$current" == "$next" || "$(printf '%s\n' "$current" "$next" | sort -V | tail -1)" != "$next" ]]; then
+                  bumped=true
+                  break
+              fi
+              sed -i "s/^VERSION=.*/VERSION=$next/" .env
+              git commit -m "Build - bump the version" .env
+              if git push origin main; then
+                  bumped=true
+                  break
+              fi
+          done
+          if [[ "$bumped" != true ]]; then
+              echo "::error::Cannot push the version bump to main"
+              exit 1
+          fi
+
+  # GitLab gets the release before GitHub announces it, so that its mirroring back does not remove the new tag
+  mirror:
+    name: mirror
+    needs: release
+    uses: ./.github/workflows/mirror.yml
+    secrets: inherit
+
+  github-release:
+    name: GitHub release
+    needs: [version, release, mirror]
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Publish the release with its changelog
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_TO_RELEASE: ${{ needs.version.outputs.version }}
+        run: |
+          tag="v$VERSION_TO_RELEASE"
+          git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag "$tag" "$GITHUB_SHA"
+          # Without its tag on GitHub a release becomes a draft
+          git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null || git push origin "$tag"
+          ./scripts/changelog.sh "$VERSION_TO_RELEASE" > "$RUNNER_TEMP/changelog.md"
+          if gh release view "$tag" >/dev/null 2>&1; then
+              gh release edit "$tag" --draft=false --notes-file "$RUNNER_TEMP/changelog.md"
+          else
+              gh release create "$tag" --title "$tag" --notes-file "$RUNNER_TEMP/changelog.md" --verify-tag
+          fi

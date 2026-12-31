@@ -1,7 +1,7 @@
 name: Release
 
-# Releases by hand: builds, tests and publishes the images of main, then tags and releases the version.
-# The steps are those of build.yml, which also releases after every push to main.
+# The only way to release from main: builds, tests and publishes its images, then tags and releases the version.
+# The steps are those of build.yml, which on its own only builds and tests.
 on:
   workflow_dispatch:
     inputs:
@@ -14,7 +14,6 @@ on:
 permissions:
   contents: write
   packages: write
-  actions: write
 
 jobs:
   release:
@@ -22,5 +21,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/build.yml
     with:
+      release: true
       version: ${{ inputs.version }}
     secrets: inherit

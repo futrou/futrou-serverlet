@@ -4,8 +4,9 @@ on:
   push:
     branches: [main]
     tags: ['**']
-  # Started by the release job of build.yml
   workflow_dispatch:
+  # The release of build.yml
+  workflow_call:
 
 permissions:
   contents: read
@@ -21,14 +22,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The branch as it is now: a release has added a commit since its run started
+          ref: ${{ github.ref }}
           fetch-depth: 0
 
       - name: Setup SSH
+        env:
+          GITLAB_SSH_KEY: ${{ secrets.GITLAB_SSH_KEY }}
         run: |
           mkdir -p ~/.ssh
-          ssh-keyscan gitlab.com >> ~/.ssh/known_hosts
+          # The key GitLab publishes (docs.gitlab.com/user/gitlab_com), not whatever answers as gitlab.com today
+          echo 'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf' >> ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
-          echo "${{ secrets.GITLAB_SSH_KEY }}" > ~/.ssh/key
+          printf '%s\n' "$GITLAB_SSH_KEY" > ~/.ssh/key
           chmod 600 ~/.ssh/key
           printf 'Host gitlab.com\n\tHostName gitlab.com\n\tIdentityFile ~/.ssh/key\n\tIdentitiesOnly yes\n' >> ~/.ssh/config
           chmod 600 ~/.ssh/config
@@ -36,6 +42,9 @@ jobs:
       - name: Mirror to gitlab.com/futrou/futrou-serverlet.git
         run: |
           git remote add gitlab git@gitlab.com:futrou/futrou-serverlet.git
+          # One atomic push: GitLab never has a new main without its tags, which its mirroring back to GitHub
+          # would then remove there
+          refs=()
           # A run for a tag pushes tags only: its commit may be older than main
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             LOCAL=$(git rev-parse HEAD)
@@ -45,7 +54,7 @@ jobs:
             else
               echo "Local:  $LOCAL"
               echo "Remote: $REMOTE"
-              git push gitlab HEAD:main || (git pull gitlab main --rebase && git push gitlab HEAD:main)
+              refs+=(HEAD:refs/heads/main)
             fi
           fi
           # Only push tags GitLab doesn't already have; pushing --tags
@@ -54,9 +63,14 @@ jobs:
           # existing one is never needed).
           LOCAL_TAGS=$(git tag)
           REMOTE_TAGS=$(git ls-remote --tags gitlab | awk -F'refs/tags/' '{print $2}' | sed 's/\^{}$//' | sort -u)
-          NEW_TAGS=$(comm -23 <(echo "$LOCAL_TAGS" | sort -u) <(echo "$REMOTE_TAGS"))
-          if [ -n "$NEW_TAGS" ]; then
-            echo "$NEW_TAGS" | xargs git push gitlab
-          else
-            echo "No new tags to push."
+          # As full ref names after --, so that no tag name is read as an option of git push
+          while read -r tag; do
+            [ -z "$tag" ] || refs+=("refs/tags/$tag")
+          done <<< "$(comm -23 <(echo "$LOCAL_TAGS" | sort -u) <(echo "$REMOTE_TAGS"))"
+          if [ ${#refs[@]} -eq 0 ]; then
+            echo "Nothing new to push."
+          elif ! git push --atomic gitlab -- "${refs[@]}"; then
+            [ "$GITHUB_REF" = refs/heads/main ] || exit 1
+            git pull gitlab main --rebase
+            git push --atomic gitlab -- "${refs[@]}"
           fi

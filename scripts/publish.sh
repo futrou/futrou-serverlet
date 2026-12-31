@@ -17,6 +17,15 @@ IMAGE="${REGISTRIES[0]}/$NAME"
 
 usage() { echo "Usage: $0 [version] [server|desktop|all] [push|manifests]" >&2; exit 64; }
 
+# A released version is not published over from another commit, as "Re-run failed jobs" of an old release would do.
+# Checked in every publishing job, because that does not repeat the earlier ones. An annotated tag lists its commit last.
+if [[ -n "${GITHUB_SHA:-}" ]]; then
+    refs="$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}")"
+    released="$(tail -1 <<< "$refs" | cut -f1)"
+    [[ -z "$released" || "$released" == "$GITHUB_SHA" ]] \
+        || { echo "v$VERSION is released from another commit, not publishing $GITHUB_SHA" >&2; exit 1; }
+fi
+
 case "$VARIANT" in
     all) suffixes=("" "-desktop") ;;
     server) suffixes=("") ;;
@@ -53,13 +62,23 @@ join() {
     tag "$alias${suffix}" "$VERSION${suffix}-amd64" "$VERSION${suffix}-arm64"
 }
 
+# newest <pattern>: whether no released version that matches it is higher than this one
+newest() {
+    local tags
+    tags="$(git ls-remote --tags --refs origin 'v*')"
+    tags="$(sed -n 's#.*refs/tags/v\([0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' <<< "$tags" | grep "$1" || true)"
+    [[ "$(printf '%s\n' "$VERSION" $tags | sort -V | tail -1)" == "$VERSION" ]]
+}
+
 manifests() {
-    local suffix="$1"
+    local suffix="$1" series
     join "$VERSION" "$suffix"
-    join latest "$suffix"
+    # Publishing an older version does not move latest or its major.minor back
+    if newest .; then join latest "$suffix"; fi
     # 26.04.3 also moves 26.04, so that a user can stay on it and still get its patch releases
     if [[ "$VERSION" =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
-        join "${BASH_REMATCH[1]}" "$suffix"
+        series="${BASH_REMATCH[1]}"
+        if newest "^${series//./\\.}\\."; then join "$series" "$suffix"; fi
     fi
 }
 

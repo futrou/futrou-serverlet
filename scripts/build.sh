@@ -19,13 +19,14 @@ IMAGE="${REGISTRY_URL%%,*}/$NAME"
 # Links the published package to the repository
 SOURCE_LABEL="org.opencontainers.image.source=https://github.com/futrou/futrou-serverlet"
 
-# With CACHE_REPOSITORY set (CI), layers are read from that registry, and written back when CACHE_WRITE is true
+# With CACHE_REPOSITORY set (CI), layers are read from that registry unless CACHE_READ is false, and written back
+# when CACHE_WRITE is true. CACHE_SCOPE keeps one kind of run's cache apart from another's.
 cache_args() {
     local target="$1" write="$2" ref
     CACHE=()
     [[ -n "${CACHE_REPOSITORY:-}" ]] || return 0
-    ref="$CACHE_REPOSITORY:$target-$CURRENT_ARCH"
-    CACHE=(--cache-from "type=registry,ref=$ref")
+    ref="$CACHE_REPOSITORY:$target-$CURRENT_ARCH${CACHE_SCOPE:-}"
+    [[ "${CACHE_READ:-true}" != true ]] || CACHE=(--cache-from "type=registry,ref=$ref")
     if [[ "${CACHE_WRITE:-false}" == true && "$write" == true ]]; then
         CACHE+=(--cache-to "type=registry,ref=$ref,mode=max,image-manifest=true,oci-mediatypes=true")
     fi

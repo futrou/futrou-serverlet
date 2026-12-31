@@ -19,8 +19,8 @@ managers are in `src/bin/`, and build, test and publish scripts are in `scripts/
 
 ## Before every commit
 
-- `make build` and `make test` must both pass after a change to the images or scripts. Fix
-  failures instead of committing around them.
+- Do not rebuild and retest before every commit: `make build` and `make test` take long. Run them once
+  when a piece of work on the images or scripts is finished, and fix failures instead of committing around them.
 - **HARD RULE: every commit subject starts with its type, then ` - `, then the real message**
   (`Feat - add Deno to the full image`, `Fix - keep the locale in login shells`,
   `Docs - describe repository mirroring`). Types: `Feat` (new feature or behaviour), `Fix`
@@ -39,6 +39,6 @@ managers are in `src/bin/`, and build, test and publish scripts are in `scripts/
 - GitHub (`origin`) and GitLab (`gitlab`) mirror each other. GitLab mirrors to GitHub through
   its project settings and GitHub mirrors to GitLab with `.github/workflows/mirror.yml`.
   Do not add a `.gitlab-ci.yml`.
-- `.github/workflows/build.yml` builds and tests every image on `amd64` and `arm64`; pushes to
-  `main` and `v*` tags publish to `ghcr.io/futrou/serverlet`, always moving `latest`.
+- `.github/workflows/build.yml` builds and tests every image on `amd64` and `arm64`; only a release
+  (the Release workflow or a `v*` tag) publishes to `ghcr.io/futrou/serverlet`, always moving `latest`.
 - Do not rewrite pushed history on `main`: the mirror can bring the old commits back.

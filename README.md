@@ -2,12 +2,12 @@
 
 Ubuntu 26.04 container images for workloads managed by Futrou Serverlets.
 
-| Image | Contents |
-| --- | --- |
-| `ghcr.io/futrou/serverlet:26.04` | Ubuntu with systemd, language runtimes and their version managers, Futrou CLI |
-| `ghcr.io/futrou/serverlet:26.04-desktop` | The image above plus an Xfce desktop and Firefox |
+| Image | Contents | `amd64` only | `arm64` only |
+| --- | --- | --- | --- |
+| `ghcr.io/futrou/serverlet:26.04` | Ubuntu with systemd, language runtimes and their version managers, Futrou CLI | `:26.04-amd64` | `:26.04-arm64` |
+| `ghcr.io/futrou/serverlet:26.04-desktop` | The image above plus an Xfce desktop and Firefox | `:26.04-desktop-amd64` | `:26.04-desktop-arm64` |
 
-Both are published for `linux/amd64` and `linux/arm64`, and Docker picks the right one. `26.04`, `latest` and their `-desktop` forms follow the newest patch release, so pin `26.04` to stay on it and still get fixes; a full version such as `26.04.0` stays on its release. Tags of a single architecture end in `-amd64` or `-arm64`.
+Both images in the first column are published for `linux/amd64` and `linux/arm64`, and Docker picks the right one. `26.04`, `latest` and their `-desktop` forms follow the newest patch release (publishing an older version does not move them back), so pin `26.04` to stay on it and still get fixes; a full version such as `26.04.0` stays on its release. The tags of a single architecture follow the same rules, as in `latest-desktop-arm64`.
 
 ```sh
 docker pull ghcr.io/futrou/serverlet:26.04
@@ -89,10 +89,12 @@ make test    # or make test-server, make test-desktop
 
 ## Release
 
+A push or pull request only builds and tests. Images are published to the GitHub registry and Docker Hub by a release.
+
 Steps to release a new version:
 1. The patch number bumps itself. For a new major or minor version, set `VERSION` in `.env`, e.g. `26.05.0`
-2. Push to `main`, or run the **Release** workflow (**Run workflow**, with an optional version)
-3. The release pipeline builds, tests and publishes the images, tags `v{version}`, creates the GitHub release and bumps `.env`
+2. Run the **Release** workflow on `main` (**Run workflow**, with an optional version), or push a tag such as `v26.05.0`
+3. The release pipeline builds, tests and publishes the images. The **Release** workflow also tags `v{version}`, bumps `.env` and publishes a GitHub release with the changelog
 4. Run `git pull` to get the new version
 5. Done
 
