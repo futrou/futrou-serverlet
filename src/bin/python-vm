@@ -105,6 +105,8 @@ build() {
 }
 
 unpack() {
+    # The signature does not say which version it signed, the folder in the archive does
+    [[ "$(tar -tJf "$1" | cut -d/ -f1 | sort -u)" == "Python-$2" ]] || die "the download is not Python $2"
     mkdir "$TMP/source"
     tar -xJf "$1" -C "$TMP/source" --strip-components=1 --no-same-owner
 }
@@ -156,7 +158,7 @@ install() {
         fetch "$SOURCES/$version/$file.sigstore" "$TMP/$file.sigstore"
         cosign verify-blob --new-bundle-format --bundle "$TMP/$file.sigstore" --certificate-identity-regexp "$SIGNERS" \
             --certificate-oidc-issuer-regexp "$ISSUERS" "$TMP/$file" >/dev/null 2>&1 || die "bad signature, nothing was installed"
-        unpack "$TMP/$file"
+        unpack "$TMP/$file" "$version"
         build "$version" --with-ensurepip=install
         ln -sf python3 "$VERSIONS/$version/bin/python"
         ln -sf pip3 "$VERSIONS/$version/bin/pip"

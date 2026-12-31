@@ -1,7 +1,7 @@
 #!/bin/bash
 # Usage: test.sh [server|desktop|all] [version]. Tests the images made by build.sh.
-# Plain Docker has no screen, so the desktop session is tested only with NASUA_RUNTIME set to a Nasua
-# runtime of this Docker (for example nasua-host).
+# Plain Docker has no screen, so the desktop session runs on a virtual one, and on the sandbox screen only with
+# NASUA_RUNTIME set to a Nasua runtime of this Docker (for example nasua-host).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -69,6 +69,14 @@ test_system() {
             "$1" -lc '
                 set -euo pipefail
                 [[ "$PWD" == /srv ]]
+                # Bash with its .bashrc, in a home folder that is the user own
+                [[ "$(getent passwd "$(id -un)" | cut -d: -f7)" == /bin/bash ]]
+                cmp ~/.bashrc /etc/skel/.bashrc
+                [[ -O ~ && -O ~/.bashrc && -f ~/.profile ]]
+                # The image has no machine ID, so that no two machines share one
+                [[ -f /etc/machine-id && ! -s /etc/machine-id && ! -s /var/lib/dbus/machine-id ]]
+                # No shell history of the build is in the image
+                [[ ! -e ~/.bash_history ]]
                 . /etc/os-release
                 [[ "$PRETTY_NAME" == "$OS_NAME" ]]
                 [[ "$LANG" == en_US.UTF-8 ]]
@@ -154,6 +162,12 @@ test_system() {
         [[ "$(gvm current)" == "$go_default" ]]
         [[ "$(gvm list)" != *1.25.0* ]]
 
+        # A Python archive of another version than the one asked for is refused, however it is signed
+        mkdir -p /tmp/archive/Python-3.0.0 && tar -cJf /tmp/python.tar.xz -C /tmp/archive Python-3.0.0
+        eval "$(sed -n "/^unpack() {/,/^}/p" /bin/python-vm)"
+        (die() { exit 1; }; TMP="$(mktemp -d)"; unpack /tmp/python.tar.xz 3.0.0)
+        not eval "(die() { exit 1; }; TMP=\"\$(mktemp -d)\"; unpack /tmp/python.tar.xz 3.0.1)"
+
         # "global" is for all users, "use" only for the user who runs it
         sudo useradd --create-home other
         other() { sudo su - other -c "$1"; }
@@ -204,6 +218,33 @@ test_desktop() {
     '
     remove
 
+    # Without a screen the session does not start, so it gets a virtual one: this runs the real unit and session
+    # script, and checks who may connect to their X server. Not privileged, so that it cannot reach the host's screen.
+    boot "$image"
+    docker exec "$CONTAINER" bash -c '
+        set -euo pipefail
+        apt-get update -qq
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xserver-xorg-video-dummy >/dev/null
+        printf "%s\n" "Section \"ServerFlags\"" "Option \"AutoAddDevices\" \"false\"" EndSection \
+            "Section \"Device\"" "Identifier \"screen\"" "Driver \"dummy\"" EndSection > /etc/X11/xorg.conf
+        unit=/etc/systemd/system/futrou-desktop.service
+        mkdir -p /run/systemd/system/futrou-desktop.service.d
+        { printf "[Unit]\nConditionPathExists=\n[Service]\nExecStart=\n"; grep ^ExecStart= "$unit" | sed "s/ vt1$//"; } \
+            > /run/systemd/system/futrou-desktop.service.d/test.conf
+        systemctl daemon-reload
+        systemctl restart futrou-desktop
+        for process in Xorg xfce4-session xfwm4 xfdesktop; do
+            for _ in $(seq 60); do pgrep -x "$process" >/dev/null && break; sleep 1; done
+            pgrep -x "$process" >/dev/null || { journalctl -u futrou-desktop --no-pager >&2; exit 1; }
+        done
+        # Only the desktop user and root may connect
+        connect() { runuser -u "$1" -- env DISPLAY=:0 timeout 10 xset q >/dev/null 2>&1; }
+        connect serverlet
+        connect root
+        if connect nobody; then echo "nobody can connect to the X server" >&2; exit 1; fi
+    '
+    remove
+
     [[ -n "${NASUA_RUNTIME:-}" ]] || return 0
     CONTAINER="$(docker run -d --runtime "$NASUA_RUNTIME" "$image")"
     local process
@@ -218,12 +259,6 @@ test_desktop() {
             exit 1
         fi
     done
-    # Only the desktop's user and root may connect to the X server
-    docker exec --user serverlet "$CONTAINER" env DISPLAY=:0 xset q >/dev/null
-    if docker exec --user nobody "$CONTAINER" env DISPLAY=:0 xset q >/dev/null 2>&1; then
-        echo "nobody can connect to the X server" >&2
-        exit 1
-    fi
     remove
 }
 

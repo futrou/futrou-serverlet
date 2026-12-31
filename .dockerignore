@@ -6,3 +6,12 @@ README.md
 dist
 build
 tmp
+# Stray local files, also under src/, which is copied into the image as it is
+**/*~
+**/*.bak
+**/*.orig
+**/*.rej
+**/*.swp
+**/.DS_Store
+**/.env
+**/__pycache__

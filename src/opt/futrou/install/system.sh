@@ -11,7 +11,6 @@ apt-get clean
 # Only the desktop image needs these (Dockerfile.desktop copies them again)
 rm -rf /etc/X11/xorg.conf /etc/systemd/system/futrou-desktop.service /etc/xdg/xfce4 /usr/local/bin/futrou-session \
     /usr/share/backgrounds/futrou.png /opt/futrou/install/desktop.sh /opt/futrou/install/trim.sh
-/opt/futrou/install/permissions.sh
 
 # The usual names of the version managers are links to them
 ln -s node-vm /bin/nvm
@@ -27,15 +26,17 @@ printf '%s="%s"\n' SERVERLET_IMAGE "$SERVERLET_IMAGE" SERVERLET_IMAGE_VERSION "$
 
 # The default user, with sudo without a password (/etc/sudoers.d/serverlet)
 if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi
-useradd --create-home --uid 1000 --user-group --shell /bin/bash serverlet
+# src/ brought the home folder with its .bashrc, so useradd does not create it: the rest comes from /etc/skel
+useradd --no-create-home --uid 1000 --user-group --shell /bin/bash serverlet
+cp -r --update=none /etc/skel/. /home/serverlet/
+# Also owns the home folders, so it runs after the user exists
+/opt/futrou/install/permissions.sh
 chown serverlet:serverlet /srv
 # Docker without sudo
 usermod --append --groups docker serverlet
 
 # A container has no kernel modules of its own to load
 systemctl mask systemd-modules-load.service
-# Ubuntu's colourful prompt for root too (useradd gave serverlet its copy)
-install -m 644 /etc/skel/.bashrc /root/.bashrc
 
 # A tmpfs on /tmp cannot be mounted in an unprivileged container
 systemctl mask tmp.mount
@@ -47,4 +48,8 @@ rm -f /usr/bin/pebble /usr/bin/ctr /usr/bin/containerd-stress /usr/libexec/docke
 rm -rf /usr/share/coreutils/locales /usr/share/info/* /var/lib/apt/lists/* /var/cache/apt/* /var/cache/debconf/*-old \
     /var/lib/dpkg/*-old
 
-rm -rf /var/log/* /tmp/* /var/tmp/* /root/.bash_history
+rm -rf /var/log/* /tmp/* /var/tmp/* /root/.bash_history /home/serverlet/.bash_history
+
+# Every machine makes its own ID when it starts, so the image has none
+: > /etc/machine-id
+ln -sfn /etc/machine-id /var/lib/dbus/machine-id
