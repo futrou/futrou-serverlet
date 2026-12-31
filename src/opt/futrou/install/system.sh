@@ -32,8 +32,6 @@ cp -r --update=none /etc/skel/. /home/serverlet/
 # Also owns the home folders, so it runs after the user exists
 /opt/futrou/install/permissions.sh
 chown serverlet:serverlet /srv
-# Docker without sudo
-usermod --append --groups docker serverlet
 
 # A container has no kernel modules of its own to load
 systemctl mask systemd-modules-load.service
@@ -42,9 +40,8 @@ systemctl mask systemd-modules-load.service
 systemctl mask tmp.mount
 # The base image forbids packages to start their services; a server should start them
 rm -f /usr/sbin/policy-rc.d
-# Not needed to run: a process manager of the base image that nothing uses, debugging and test tools of containerd
-# and Docker, translations of the core tools, and what apt and dpkg keep about earlier installs
-rm -f /usr/bin/pebble /usr/bin/ctr /usr/bin/containerd-stress /usr/libexec/docker/cli-plugins/docker-trust
+# Not needed to run: a process manager of the base image that nothing uses, and translations and manuals
+rm -f /usr/bin/pebble
 rm -rf /usr/share/coreutils/locales /usr/share/info/* /var/lib/apt/lists/* /var/cache/apt/* /var/cache/debconf/*-old \
     /var/lib/dpkg/*-old
 

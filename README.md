@@ -15,17 +15,6 @@ docker pull ghcr.io/futrou/serverlet:26.04-desktop
 docker pull futrou/serverlet:26.04          # the same images on Docker Hub
 ```
 
-## Docker
-
-Docker with Buildx and Compose is installed, and `serverlet` may use it without `sudo`. Its service starts only where it has `CAP_NET_ADMIN`, so elsewhere the machine boots without it. It needs a privileged container and volumes for its storage:
-
-```sh
-docker run -d --privileged --tmpfs /run --tmpfs /run/lock \
-    -v /var/lib/docker -v /var/lib/containerd ghcr.io/futrou/serverlet:26.04
-```
-
-Docker does not work on Nasua yet.
-
 ## Language runtimes
 
 | Language | Versions in the image | Manager | Also installed as |
